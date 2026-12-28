@@ -1,0 +1,106 @@
+# Engineering decisions
+
+One entry per design choice: the options, the choice, why, the tradeoff, and how to defend it in an interview. Newest at the bottom.
+
+- **Status "decided"** means Samuel confirmed it.
+- **Status "proposed"** means he has not confirmed it yet.
+- **"Follows Airbnb"** means the Sitar posts describe making the same choice. Anything else is this project's own call.
+
+## 1. What to build: the flag and assignment half of experimentation
+
+- **Status:** decided by Samuel, 2026-12-17.
+- **Options:** (a) an experimentation analysis platform like statloom; (b) a config, flag and experiment-assignment platform; (c) the dispatch build only.
+- **Choice:** (b), with dispatch as a second project.
+- **Why:** every product engineer uses feature flags, so interviewers recognise it from their own work. Statloom lists flag management and assignment as out of scope, so this complements it instead of copying it.
+- **Tradeoff:** no statistics in this project. Results analysis is left to a tool like statloom.
+- **Interview answer:** "An experiment has two halves: deciding who sees what, and analysing what happened. I built the first half and made its output a table the second half can read."
+
+## 2. Language: Go for the backend and agent, TypeScript for the status page and second client
+
+- **Status:** decided by Samuel, 2026-12-28.
+- **Options:** Go, Java (Airbnb's agent is Java), Python.
+- **Choice:** Go services and agent; Next.js status page; client libraries in Go and TypeScript.
+- **Why:** a sidecar runs in every pod, so its memory cost is multiplied by the fleet. A Go binary is small and starts fast. Two client languages are what make the sidecar design worth defending.
+- **Tradeoff:** differs from the source, where the agent was rewritten in Java to match the company's main language.
+- **Interview answer:** "Airbnb chose Java because their engineers know it. I had no such constraint, and a sidecar's footprint is paid once per pod, so I chose the smaller runtime."
+
+## 3. Sidecar agent, not a library inside the service
+
+- **Status:** proposed. Follows Airbnb.
+- **Options:** (a) sync logic inside each client library; (b) a separate sidecar container per pod.
+- **Choice:** (b).
+- **Why:** the syncing, retry and storage logic is written once, and each language only needs a thin reader. Agent logs and resource use stay separate from the service's.
+- **Tradeoff:** one more container per pod, which costs memory and CPU across the fleet.
+- **Interview answer:** "With two languages, a library means writing the hard part twice. The sidecar costs memory per pod; I measured that cost and put it in the README."
+
+## 4. Delivery: agents pull every 10 seconds
+
+- **Status:** proposed. Follows Airbnb.
+- **Options:** (a) pull on a timer; (b) the server pushes over a long-lived stream.
+- **Choice:** (a), with jitter, a short server-side response cache and a cursor so each poll is cheap.
+- **Why:** the server stays stateless and holds no connection per pod. Config changes are made by people, so a few seconds of delay is fine.
+- **Tradeoff:** changes take up to one poll interval to arrive, and idle polls are wasted work. Push is a V2 item so the two can be measured.
+- **Interview answer:** "Push is faster but the server must track every connection. For changes made by hand, ten seconds is acceptable, so I kept the server stateless and made each poll cheap."
+
+## 5. Local store: SQLite in write-ahead-log mode on a shared volume
+
+- **Status:** proposed. Follows Airbnb.
+- **Options:** SQLite, RocksDB, a plain JSON file.
+- **Choice:** SQLite.
+- **Why:** it has maintained bindings in both client languages, and write-ahead-log mode lets the service read while the agent writes. It is one file with nothing to tune.
+- **Tradeoff:** slower reads than RocksDB. The in-memory cache in the client hides most of that.
+- **Interview answer:** "I needed two languages to read one file safely while a third process writes it. SQLite does that out of the box; RocksDB would be faster and harder to run."
+
+## 6. Startup: snapshot from object storage first, then catch up
+
+- **Status:** proposed. Follows Airbnb.
+- **Options:** (a) fetch everything from the backend at start; (b) load a snapshot, then fetch only the changes since.
+- **Choice:** (b). The service container starts only after the agent reports ready.
+- **Why:** pods can start while the backend is down, and a large deploy does not hit the backend with thousands of full fetches at once.
+- **Tradeoff:** a snapshot service and an object store to run, and a pod that starts during an outage runs on values up to one snapshot interval old.
+- **Interview answer:** "A config system that blocks deploys when it is down makes every outage worse. Snapshots separate starting a pod from the backend being healthy."
+
+## 7. Staged rollout decided on the server, by hashing the pod ID
+
+- **Status:** proposed (the posts describe staged rollouts by pod percentage; this mechanism is my design).
+- **Options:** (a) the agent decides whether it is in the first 1%; (b) the server decides which version each pod gets.
+- **Choice:** (b). The agent sends its pod ID; the server hashes it and returns the new version to pods under the current percentage.
+- **Why:** rollout state lives in one place, so pausing or rolling back is one write. The same pods stay in the early group as the percentage grows.
+- **Tradeoff:** the response cache must be keyed by rollout bucket, not shared by all pods.
+- **Interview answer:** "If agents decided, a rollback would need every agent to hear about it. With the server deciding, the next poll fixes every pod."
+
+## 8. Flags are evaluated in the client, with a deterministic hash
+
+- **Status:** proposed (not covered by the posts; my design).
+- **Options:** (a) ask a central service which variant a user gets; (b) evaluate locally from the synced rules.
+- **Choice:** (b). The variant is chosen by hashing the experiment key and user ID into a bucket.
+- **Why:** a flag check happens on the request path, often many times per request, so it cannot be a network call. Hashing needs no stored assignment and gives the same answer in every pod.
+- **Tradeoff:** the Go and TypeScript libraries must implement the hash identically, which needs a shared test-vector file. Changing an experiment's weights moves some users between variants.
+- **Interview answer:** "A flag check must be as cheap as reading a variable. Hashing gives a stable answer with no lookup, and a shared test file keeps both languages in agreement."
+
+## 9. Kafka for exposure events only
+
+- **Status:** proposed (my design).
+- **Options:** write exposures straight to PostgreSQL, or publish them to Kafka and consume into PostgreSQL.
+- **Choice:** Kafka, with a consumer that stores each (experiment, user) pair once.
+- **Why:** exposures are high-volume and can be lost briefly without harm, while configs are low-volume and must be correct. A database slowdown must not slow a product request, so the two paths are kept apart.
+- **Tradeoff:** another system to run. Delivery is at least once, so the consumer has to remove duplicates.
+- **Interview answer:** "Config delivery and exposure logging have opposite needs, so they get different transports. The unique key in the table makes duplicate delivery harmless."
+
+## 10. Git is the only way to change a config in V1; the browser is read-only
+
+- **Status:** decided by Samuel, 2026-12-28. Airbnb has both a Git flow and a portal with an emergency override; V1 builds the Git flow only.
+- **Options:** a portal-only system, a Git-only system, or both.
+- **Choice:** changes go through pull requests, CI and the CLI. A read-only status page shows the live state. The editing portal and its emergency override are V2.
+- **Why:** pull requests already give review, history and required approvers. A portal is ordinary web work that Samuel has already done elsewhere, so it teaches the least and is the safest part to defer.
+- **Tradeoff:** no fast path during an incident: an urgent change still waits for CI. The README will say so.
+- **Interview answer:** "I reused the review process engineers already trust. The missing piece is an emergency path that skips CI and is always logged; Airbnb has one, and it is my first V2 item."
+
+## 11. Build order: delivery first, a live status page from the first milestone
+
+- **Status:** decided by Samuel, 2026-12-28.
+- **Options:** (a) build every backend piece, then a UI at the end; (b) build the full portal early; (c) a small read-only status page from the start that grows with each milestone.
+- **Choice:** (c). Order: data plane and agent, clients with assignment, staged rollout, exposure pipeline, then failure tests and benchmarks.
+- **Why:** every other piece depends on delivery, so it goes first. Samuel wants to watch the system work while it is built, and a page that shows pods picking up a change makes each milestone checkable by eye. It also becomes the demo recording.
+- **Tradeoff:** a few hours of UI work at each step that a logs-only build would skip. The benchmarks come last, so the resume numbers arrive late.
+- **Interview answer:** "I ordered the work by dependency and made each step visible, so at any point I had something running that I could show."
