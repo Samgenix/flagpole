@@ -26,7 +26,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 3. Sidecar agent, not a library inside the service
 
-- **Status:** proposed. Follows Airbnb.
+- **Status:** decided by Samuel, 2026-12-29. Follows Airbnb.
 - **Options:** (a) sync logic inside each client library; (b) a separate sidecar container per pod.
 - **Choice:** (b).
 - **Why:** the syncing, retry and storage logic is written once, and each language only needs a thin reader. Agent logs and resource use stay separate from the service's.
@@ -35,7 +35,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 4. Delivery: agents pull every 10 seconds
 
-- **Status:** proposed. Follows Airbnb.
+- **Status:** decided by Samuel, 2026-12-29. Follows Airbnb.
 - **Options:** (a) pull on a timer; (b) the server pushes over a long-lived stream.
 - **Choice:** (a), with jitter, a short server-side response cache and a cursor so each poll is cheap.
 - **Why:** the server stays stateless and holds no connection per pod. Config changes are made by people, so a few seconds of delay is fine.
@@ -44,7 +44,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 5. Local store: SQLite in write-ahead-log mode on a shared volume
 
-- **Status:** proposed. Follows Airbnb.
+- **Status:** decided by Samuel, 2026-12-29. Follows Airbnb.
 - **Options:** SQLite, RocksDB, a plain JSON file.
 - **Choice:** SQLite.
 - **Why:** it has maintained bindings in both client languages, and write-ahead-log mode lets the service read while the agent writes. It is one file with nothing to tune.
@@ -53,7 +53,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 6. Startup: snapshot from object storage first, then catch up
 
-- **Status:** proposed. Follows Airbnb.
+- **Status:** decided by Samuel, 2026-12-29. Follows Airbnb.
 - **Options:** (a) fetch everything from the backend at start; (b) load a snapshot, then fetch only the changes since.
 - **Choice:** (b). The service container starts only after the agent reports ready.
 - **Why:** pods can start while the backend is down, and a large deploy does not hit the backend with thousands of full fetches at once.
@@ -62,7 +62,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 7. Staged rollout decided on the server, by hashing the pod ID
 
-- **Status:** proposed (the posts describe staged rollouts by pod percentage; this mechanism is my design).
+- **Status:** decided by Samuel, 2026-12-29.
 - **Options:** (a) the agent decides whether it is in the first 1%; (b) the server decides which version each pod gets.
 - **Choice:** (b). The agent sends its pod ID; the server hashes it and returns the new version to pods under the current percentage.
 - **Why:** rollout state lives in one place, so pausing or rolling back is one write. The same pods stay in the early group as the percentage grows.
@@ -71,7 +71,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 8. Flags are evaluated in the client, with a deterministic hash
 
-- **Status:** proposed (not covered by the posts; my design).
+- **Status:** decided by Samuel, 2026-12-29.
 - **Options:** (a) ask a central service which variant a user gets; (b) evaluate locally from the synced rules.
 - **Choice:** (b). The variant is chosen by hashing the experiment key and user ID into a bucket.
 - **Why:** a flag check happens on the request path, often many times per request, so it cannot be a network call. Hashing needs no stored assignment and gives the same answer in every pod.
@@ -80,7 +80,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 9. Kafka for exposure events only
 
-- **Status:** proposed (my design).
+- **Status:** decided by Samuel, 2026-12-29.
 - **Options:** write exposures straight to PostgreSQL, or publish them to Kafka and consume into PostgreSQL.
 - **Choice:** Kafka, with a consumer that stores each (experiment, user) pair once.
 - **Why:** exposures are high-volume and can be lost briefly without harm, while configs are low-volume and must be correct. A database slowdown must not slow a product request, so the two paths are kept apart.
@@ -107,7 +107,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 12. Config writes run one at a time, so the cursor never skips a version
 
-- **Status:** proposed (found while building T2; Samuel to confirm).
+- **Status:** decided by Samuel, 2026-12-29.
 - **Options:** (a) let writers run in parallel and accept that the feed can miss a version; (b) take a table lock in every write, so versions commit in sequence order; (c) have readers ignore versions newer than the oldest transaction still open.
 - **Choice:** (b). Each write takes `LOCK TABLE versions IN EXCLUSIVE MODE` before it draws its version number. Reads are not blocked.
 - **Why:** a Postgres sequence hands out numbers in order, but transactions can commit out of order. A writer holding number 5 can be overtaken by one that commits 6; an agent whose cursor is then 6 never sees 5. The concurrency test failed 8 of 8 runs without the lock and passes with it.
@@ -116,7 +116,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 13. A small built-in schema format, not JSON Schema
 
-- **Status:** proposed (found while building T2; Samuel to confirm).
+- **Status:** decided by Samuel, 2026-12-29.
 - **Options:** real JSON Schema through a library, or a small format checked with the standard library.
 - **Choice:** a schema is a type (`boolean`, `number`, `string` or `json`) and, for `json`, an optional flat list of field names and types. A value with a missing, unknown or wrong-typed field is rejected with an error that names the field.
 - **Why:** the spec asks for typed configs and a clear error. That takes under 100 lines and no dependency.
