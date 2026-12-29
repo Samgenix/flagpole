@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed; the agent, clients and rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent can fetch the feed and write it to SQLite, but its poll loop is not written yet, so it does not run; clients and rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)

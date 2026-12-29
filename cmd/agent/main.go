@@ -1,0 +1,47 @@
+// Command agent is the flagpole sidecar: it polls the server's change feed
+// and writes configs to a SQLite file shared with the service container.
+package main
+
+import (
+	"context"
+	"flag"
+	"log"
+	"net/http"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Samgenix/flagpole/internal/agent"
+)
+
+func main() {
+	server := flag.String("server", "http://127.0.0.1:8080", "base URL of the flagpole server")
+	tenants := flag.String("tenants", "", "comma-separated tenants to sync (required)")
+	db := flag.String("db", "flagpole.db", "path of the SQLite file to write")
+	addr := flag.String("addr", "127.0.0.1:8081", "address to serve /readyz on")
+	flag.Parse()
+	if *tenants == "" {
+		log.Fatal("-tenants is required")
+	}
+
+	conn, err := agent.Open(*db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer conn.Close()
+
+	a := &agent.Agent{Server: *server, Tenants: strings.Split(*tenants, ","), DB: conn, Interval: agent.PollInterval}
+
+	srv := &http.Server{Addr: *addr, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() { log.Fatal(srv.ListenAndServe()) }()
+
+	// Kubernetes stops a container with SIGTERM.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	log.Printf("syncing %s from %s into %s; /readyz on %s", *tenants, *server, *db, *addr)
+	if err := a.Run(ctx); err != nil {
+		log.Print(err) // not Fatal, so the deferred Close runs
+	}
+}
