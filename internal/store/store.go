@@ -1,0 +1,122 @@
+// Package store keeps configs and their versions in Postgres, the source of truth.
+package store
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"net/url"
+	"os"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// Version is one immutable value of one config. Seq comes from a single
+// sequence shared by all configs, so it also orders versions across configs.
+type Version struct {
+	Seq       int64           `json:"seq"`
+	Tenant    string          `json:"tenant"`
+	Key       string          `json:"key"`
+	Schema    json.RawMessage `json:"schema"`
+	Value     json.RawMessage `json:"value"`
+	Author    string          `json:"author"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+// URL is the Postgres address: DATABASE_URL if set, otherwise the database
+// from docker-compose.yml.
+func URL() string {
+	if u := os.Getenv("DATABASE_URL"); u != "" {
+		return u
+	}
+	password := os.Getenv("POSTGRES_PASSWORD")
+	if password == "" {
+		password = "flagpole-dev" // the dev default in docker-compose.yml
+	}
+	return "postgres://flagpole:" + url.QueryEscape(password) + "@127.0.0.1:5433/flagpole"
+}
+
+// Open connects and creates the tables if they are missing.
+func Open(ctx context.Context, url string) (*Store, error) {
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := pool.Exec(ctx, schemaSQL); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &Store{pool}, nil
+}
+
+func (s *Store) Close() { s.pool.Close() }
+
+// Put stores a new version of a config, creating the tenant and config on
+// first use. The caller has already checked value against schema.
+func (s *Store) Put(ctx context.Context, tenant, key string, schema, value json.RawMessage, author string) (Version, error) {
+	v := Version{Tenant: tenant, Key: key, Schema: schema, Value: value, Author: author}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return v, err
+	}
+	defer tx.Rollback(ctx) // does nothing after a successful Commit
+
+	// One writer at a time, held until commit, so versions become visible in
+	// sequence order. Without it a writer can take number 5, be overtaken by a
+	// writer that commits 6, and a reader whose cursor is already 6 never sees 5.
+	// Plain reads are not blocked.
+	if _, err := tx.Exec(ctx, `LOCK TABLE versions IN EXCLUSIVE MODE`); err != nil {
+		return v, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO tenants (name) VALUES ($1) ON CONFLICT DO NOTHING`, tenant); err != nil {
+		return v, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO configs (tenant, key) VALUES ($1, $2) ON CONFLICT DO NOTHING`, tenant, key); err != nil {
+		return v, err
+	}
+	err = tx.QueryRow(ctx,
+		`INSERT INTO versions (tenant, key, schema, value, author) VALUES ($1, $2, $3, $4, $5)
+		 RETURNING seq, created_at`,
+		tenant, key, []byte(schema), []byte(value), author,
+	).Scan(&v.Seq, &v.CreatedAt)
+	if err != nil {
+		return v, err
+	}
+	return v, tx.Commit(ctx)
+}
+
+// Changes returns every version of the given tenants' configs with a sequence
+// number above after, oldest first, and the cursor to pass next time: the last
+// sequence number returned, or after itself when nothing changed.
+func (s *Store) Changes(ctx context.Context, tenants []string, after int64) ([]Version, int64, error) {
+	// shortcut: no page size, so a reader far behind gets everything at once;
+	// add a LIMIT when histories grow (new pods start from a snapshot in T9).
+	rows, err := s.pool.Query(ctx,
+		`SELECT seq, tenant, key, schema, value, author, created_at
+		 FROM versions WHERE tenant = ANY($1) AND seq > $2 ORDER BY seq`,
+		tenants, after)
+	if err != nil {
+		return nil, after, err
+	}
+	defer rows.Close()
+
+	versions := []Version{} // not nil, so it is [] in JSON
+	for rows.Next() {
+		var v Version
+		if err := rows.Scan(&v.Seq, &v.Tenant, &v.Key, (*[]byte)(&v.Schema), (*[]byte)(&v.Value), &v.Author, &v.CreatedAt); err != nil {
+			return nil, after, err
+		}
+		versions = append(versions, v)
+		after = v.Seq
+	}
+	return versions, after, rows.Err()
+}

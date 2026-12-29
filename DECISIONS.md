@@ -104,3 +104,21 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 - **Why:** every other piece depends on delivery, so it goes first. Samuel wants to watch the system work while it is built, and a page that shows pods picking up a change makes each milestone checkable by eye. It also becomes the demo recording.
 - **Tradeoff:** a few hours of UI work at each step that a logs-only build would skip. The benchmarks come last, so the resume numbers arrive late.
 - **Interview answer:** "I ordered the work by dependency and made each step visible, so at any point I had something running that I could show."
+
+## 12. Config writes run one at a time, so the cursor never skips a version
+
+- **Status:** proposed (found while building T2; Samuel to confirm).
+- **Options:** (a) let writers run in parallel and accept that the feed can miss a version; (b) take a table lock in every write, so versions commit in sequence order; (c) have readers ignore versions newer than the oldest transaction still open.
+- **Choice:** (b). Each write takes `LOCK TABLE versions IN EXCLUSIVE MODE` before it draws its version number. Reads are not blocked.
+- **Why:** a Postgres sequence hands out numbers in order, but transactions can commit out of order. A writer holding number 5 can be overtaken by one that commits 6; an agent whose cursor is then 6 never sees 5. The concurrency test failed 8 of 8 runs without the lock and passes with it.
+- **Tradeoff:** config writes are serial. That is acceptable because configs change a few times a day while they are read constantly. Option (c) keeps writes parallel but is harder to explain and test.
+- **Interview answer:** "A sequence orders the numbers, not the commits. I serialised writes, which are rare, so that the cursor readers depend on is always safe."
+
+## 13. A small built-in schema format, not JSON Schema
+
+- **Status:** proposed (found while building T2; Samuel to confirm).
+- **Options:** real JSON Schema through a library, or a small format checked with the standard library.
+- **Choice:** a schema is a type (`boolean`, `number`, `string` or `json`) and, for `json`, an optional flat list of field names and types. A value with a missing, unknown or wrong-typed field is rejected with an error that names the field.
+- **Why:** the spec asks for typed configs and a clear error. That takes under 100 lines and no dependency.
+- **Tradeoff:** no nesting, ranges or allowed-value lists. A config that needs those cannot be fully checked in V1.
+- **Interview answer:** "I built the validation the spec needed and stopped. JSON Schema is the upgrade path if configs become nested."

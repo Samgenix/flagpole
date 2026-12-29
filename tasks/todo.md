@@ -14,7 +14,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 
 ## Phase 1: Delivery
 
-- [ ] **T2: Config store and change feed** (M)
+- [x] **T2: Config store and change feed** (M)
   - Postgres tables for tenants, configs and immutable versions. Every version takes the next value of one global sequence. `PUT /v1/configs/{tenant}/{key}` writes a version. `GET /v1/changes?tenants=&after=` returns versions after a cursor.
   - Accept: writing a config twice yields two versions. The feed returns only versions after the cursor. A value that fails its schema is rejected with an error naming the field.
   - Verify: `go test ./internal/store/... ./internal/api/...` against a real Postgres.
