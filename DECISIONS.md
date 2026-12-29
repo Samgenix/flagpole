@@ -111,7 +111,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 - **Options:** (a) let writers run in parallel and accept that the feed can miss a version; (b) take a table lock in every write, so versions commit in sequence order; (c) have readers ignore versions newer than the oldest transaction still open.
 - **Choice:** (b). Each write takes `LOCK TABLE versions IN EXCLUSIVE MODE` before it draws its version number. Reads are not blocked.
 - **Why:** a Postgres sequence hands out numbers in order, but transactions can commit out of order. A writer holding number 5 can be overtaken by one that commits 6; an agent whose cursor is then 6 never sees 5. The concurrency test failed 8 of 8 runs without the lock and passes with it.
-- **Tradeoff:** config writes are serial. That is acceptable because configs change a few times a day while they are read constantly. Option (c) keeps writes parallel but is harder to explain and test.
+- **Tradeoff:** config writes are serial. That is acceptable because writes are made by people and are rare, while reads happen on every poll. Option (c) keeps writes parallel but is harder to explain and test.
 - **Interview answer:** "A sequence orders the numbers, not the commits. I serialised writes, which are rare, so that the cursor readers depend on is always safe."
 
 ## 13. A small built-in schema format, not JSON Schema
