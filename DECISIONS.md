@@ -62,7 +62,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 7. Staged rollout decided on the server, by hashing the pod ID
 
-- **Status:** decided by Samuel, 2026-12-29.
+- **Status:** decided by Samuel, 2026-12-29. The Airbnb posts describe staged rollouts by pod percentage; this mechanism is flagpole's own design.
 - **Options:** (a) the agent decides whether it is in the first 1%; (b) the server decides which version each pod gets.
 - **Choice:** (b). The agent sends its pod ID; the server hashes it and returns the new version to pods under the current percentage.
 - **Why:** rollout state lives in one place, so pausing or rolling back is one write. The same pods stay in the early group as the percentage grows.
@@ -71,7 +71,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 8. Flags are evaluated in the client, with a deterministic hash
 
-- **Status:** decided by Samuel, 2026-12-29.
+- **Status:** decided by Samuel, 2026-12-29. Not covered by the Airbnb posts; flagpole's own design.
 - **Options:** (a) ask a central service which variant a user gets; (b) evaluate locally from the synced rules.
 - **Choice:** (b). The variant is chosen by hashing the experiment key and user ID into a bucket.
 - **Why:** a flag check happens on the request path, often many times per request, so it cannot be a network call. Hashing needs no stored assignment and gives the same answer in every pod.
@@ -80,7 +80,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 9. Kafka for exposure events only
 
-- **Status:** decided by Samuel, 2026-12-29.
+- **Status:** decided by Samuel, 2026-12-29. Flagpole's own design.
 - **Options:** write exposures straight to PostgreSQL, or publish them to Kafka and consume into PostgreSQL.
 - **Choice:** Kafka, with a consumer that stores each (experiment, user) pair once.
 - **Why:** exposures are high-volume and can be lost briefly without harm, while configs are low-volume and must be correct. A database slowdown must not slow a product request, so the two paths are kept apart.
@@ -107,7 +107,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 12. Config writes run one at a time, so the cursor never skips a version
 
-- **Status:** decided by Samuel, 2026-12-29.
+- **Status:** decided by Samuel, 2026-12-29. Found while building T2.
 - **Options:** (a) let writers run in parallel and accept that the feed can miss a version; (b) take a table lock in every write, so versions commit in sequence order; (c) have readers ignore versions newer than the oldest transaction still open.
 - **Choice:** (b). Each write takes `LOCK TABLE versions IN EXCLUSIVE MODE` before it draws its version number. Reads are not blocked.
 - **Why:** a Postgres sequence hands out numbers in order, but transactions can commit out of order. A writer holding number 5 can be overtaken by one that commits 6; an agent whose cursor is then 6 never sees 5. The concurrency test failed 8 of 8 runs without the lock and passes with it.
@@ -116,7 +116,7 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 
 ## 13. A small built-in schema format, not JSON Schema
 
-- **Status:** decided by Samuel, 2026-12-29.
+- **Status:** decided by Samuel, 2026-12-29. Found while building T2.
 - **Options:** real JSON Schema through a library, or a small format checked with the standard library.
 - **Choice:** a schema is a type (`boolean`, `number`, `string` or `json`) and, for `json`, an optional flat list of field names and types. A value with a missing, unknown or wrong-typed field is rejected with an error that names the field.
 - **Why:** the spec asks for typed configs and a clear error. That takes under 100 lines and no dependency.
