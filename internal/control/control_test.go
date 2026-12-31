@@ -20,9 +20,10 @@ import (
 var ctx = context.Background()
 
 type fixture struct {
-	t   *testing.T
-	s   *store.Store
-	url string
+	t    *testing.T
+	s    *store.Store
+	pods *fleet.Fleet // what the server has heard from each pod
+	url  string
 }
 
 // start runs the whole server as cmd/server wires it: this package's writes
@@ -37,7 +38,7 @@ func start(t *testing.T) *fixture {
 	mux.Handle("/", api.Handler(s, pods, 0))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &fixture{t, s, srv.URL}
+	return &fixture{t, s, pods, srv.URL}
 }
 
 // token makes a fresh random token for a person. No token is written in this file.

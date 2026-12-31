@@ -44,7 +44,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     at      timestamptz NOT NULL DEFAULT now(),
     person  text NOT NULL,
     tenant  text NOT NULL,
-    path    text NOT NULL, -- how the change arrived: 'apply', 'advance', 'pause' or 'rollback'
+    path    text NOT NULL, -- how the change arrived: 'apply', 'advance', 'pause', 'rollback', or 'gate' for the health gate
     outcome text NOT NULL, -- 'accepted' or 'rejected'
     detail  text NOT NULL
 );

@@ -81,6 +81,12 @@ tbody th {
   font-weight: 600;
 }
 
+/* The stage bar sits on the text line, beside the number it shows. */
+progress {
+  width: 6rem;
+  vertical-align: middle;
+}
+
 .note {
   font-size: 0.875rem;
   color: color-mix(in srgb, CanvasText 70%, Canvas);

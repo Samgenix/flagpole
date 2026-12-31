@@ -41,11 +41,15 @@ var client = &http.Client{Timeout: 5 * time.Second}
 // Fetch calls the change feed once. It returns the versions after the given
 // cursor, oldest first, and the cursor to pass next time. The request doubles
 // as this pod's report to the server: it carries the pod ID, and "after" is
-// the cursor the pod holds.
-func Fetch(ctx context.Context, server, pod string, tenants []string, after int64) ([]Version, int64, error) {
+// the cursor the pod holds. health is "true" or "false", what the agent's
+// probe of its service said, or "" when there was no probe.
+func Fetch(ctx context.Context, server, pod string, tenants []string, after int64, health string) ([]Version, int64, error) {
 	q := url.Values{"tenants": {strings.Join(tenants, ",")}, "after": {strconv.FormatInt(after, 10)}}
 	if pod != "" {
 		q.Set("pod", pod)
+	}
+	if health != "" {
+		q.Set("healthy", health)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/v1/changes?"+q.Encode(), nil)
 	if err != nil {
@@ -79,8 +83,12 @@ type Agent struct {
 	// http://minio:9000/flagpole. A new pod loads them before its first poll.
 	// "" loads none.
 	Snapshots string
-	DB        *sql.DB       // from Open
-	Interval  time.Duration // PollInterval in production; tests use a shorter one
+	// Health is the URL of the service container's health endpoint, for
+	// example http://127.0.0.1:8000/healthz. The agent asks it before each
+	// poll and sends the answer along. "" probes nothing.
+	Health   string
+	DB       *sql.DB       // from Open
+	Interval time.Duration // PollInterval in production; tests use a shorter one
 
 	ready    atomic.Bool               // set once by Run, read by /readyz
 	lastSync atomic.Pointer[time.Time] // when a sync last succeeded; nil before the first
@@ -183,11 +191,37 @@ func (a *Agent) sync(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	versions, next, err := Fetch(ctx, a.Server, a.Pod, a.Tenants, cursor)
+	// Probe first, poll second: the poll then says "I hold this cursor, and
+	// with it my service is healthy (or not)". The server needs the two
+	// together to judge a version that is being rolled out.
+	health := ""
+	if a.Health != "" {
+		health = strconv.FormatBool(a.probe(ctx))
+	}
+	versions, next, err := Fetch(ctx, a.Server, a.Pod, a.Tenants, cursor, health)
 	if err != nil {
 		return 0, err
 	}
 	return len(versions), Apply(ctx, a.DB, versions, next)
+}
+
+// probe asks the service's health endpoint once. Healthy means it answered
+// 200 within two seconds; no answer, a slow answer and any other status all
+// mean not healthy. One failed probe decides nothing: the server acts only on
+// several failed reports in a row.
+func (a *Agent) probe(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.Health, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 // preload makes sure the file holds configs before the first poll. A file

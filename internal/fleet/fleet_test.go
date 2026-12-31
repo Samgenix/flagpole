@@ -10,7 +10,7 @@ func TestASilentPodIsMarkedStaleThenForgotten(t *testing.T) {
 	f := New()
 	f.StaleAfter, f.ForgetAfter = 50*time.Millisecond, 300*time.Millisecond
 
-	f.Report("pod-a", []string{"checkout"}, 7)
+	f.Report("pod-a", []string{"checkout"}, 7, true)
 	if got := f.List(); len(got) != 1 || got[0].Stale {
 		t.Fatalf("just after a poll: %+v, want one pod, not stale", got)
 	}
@@ -29,7 +29,7 @@ func TestASilentPodIsMarkedStaleThenForgotten(t *testing.T) {
 		t.Fatalf("live pods of checkout: %+v, want none: pod-a is stale", got)
 	}
 
-	f.Report("pod-a", []string{"checkout"}, 8)
+	f.Report("pod-a", []string{"checkout"}, 8, true)
 	if got := f.List(); len(got) != 1 || got[0].Stale || got[0].Cursor != 8 {
 		t.Fatalf("after polling again: %+v, want not stale, cursor 8", got)
 	}
@@ -60,5 +60,31 @@ func TestBucketIsFixedByTheNameAndSpreadEvenly(t *testing.T) {
 	t.Logf("%d of %d pods are in the first 10%% of the buckets", under, pods)
 	if under < pods*9/100 || under > pods*11/100 {
 		t.Errorf("%d of %d pods are in the first 10%% of the buckets, want close to 10%%", under, pods)
+	}
+}
+
+// The health gate decides from reports in a row, so the counts must start
+// again when the answer changes, and when the pod moves to another version.
+func TestHealthReportsAreCountedInARow(t *testing.T) {
+	f := New()
+	count := func() (healthy, failed int) {
+		p := f.List()[0]
+		return p.Healthy, p.Failed
+	}
+	f.Report("pod-a", []string{"checkout"}, 7, true)
+	f.Report("pod-a", []string{"checkout"}, 7, true)
+	if h, x := count(); h != 2 || x != 0 {
+		t.Fatalf("after two healthy reports: healthy %d, failed %d; want 2, 0", h, x)
+	}
+	f.Report("pod-a", []string{"checkout"}, 7, false)
+	if h, x := count(); h != 0 || x != 1 {
+		t.Fatalf("after a failed report: healthy %d, failed %d; want 0, 1", h, x)
+	}
+	f.Report("pod-a", []string{"checkout"}, 7, false)
+	// A new cursor: the pod holds something else now, and what it reported
+	// about the old version says nothing about this one.
+	f.Report("pod-a", []string{"checkout"}, 8, false)
+	if h, x := count(); h != 0 || x != 1 {
+		t.Fatalf("after a failed report at a new cursor: healthy %d, failed %d; want 0, 1", h, x)
 	}
 }

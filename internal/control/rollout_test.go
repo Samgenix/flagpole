@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -42,7 +43,7 @@ func simPods(n int) []*simPod {
 func (f *fixture) pollAll(pods []*simPod) {
 	f.t.Helper()
 	for _, p := range pods {
-		versions, next, err := agent.Fetch(ctx, f.url, p.name, []string{"checkout"}, p.cursor)
+		versions, next, err := agent.Fetch(ctx, f.url, p.name, []string{"checkout"}, p.cursor, "")
 		if err != nil {
 			f.t.Fatal(err)
 		}
@@ -213,7 +214,13 @@ func eventually(t *testing.T, within time.Duration, what string, ok func() bool)
 
 // startAgents runs n real agents against the fixture's server, each with its
 // own SQLite file, polling every interval.
-func (f *fixture) startAgents(n int, interval time.Duration) map[string]*sql.DB {
+//
+// With healthy set, each agent also has a service to probe: a small HTTP
+// server whose health endpoint asks healthy, giving it the pod's name and the
+// value of timeout_ms in the pod's file. That is the demo service in
+// miniature: it reads its config from the file and reports whether it can
+// work with it.
+func (f *fixture) startAgents(n int, interval time.Duration, healthy func(pod, value string) bool) map[string]*sql.DB {
 	f.t.Helper()
 	files := map[string]*sql.DB{}
 	for i := range n {
@@ -223,6 +230,15 @@ func (f *fixture) startAgents(n int, interval time.Duration) map[string]*sql.DB 
 			f.t.Fatal(err)
 		}
 		a := &agent.Agent{Server: f.url, Pod: name, Tenants: []string{"checkout"}, DB: db, Interval: interval}
+		if healthy != nil {
+			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if value, _ := fileValue(f.t, db); !healthy(name, value) {
+					http.Error(w, "cannot work with this config", http.StatusInternalServerError)
+				}
+			}))
+			f.t.Cleanup(service.Close)
+			a.Health = service.URL
+		}
 		done := make(chan struct{})
 		runCtx, cancel := context.WithCancel(ctx)
 		go func() { a.Run(runCtx); close(done) }()
@@ -239,7 +255,7 @@ func TestARollbackReturnsEveryPodToTheOldValueWithinOnePoll(t *testing.T) {
 	f := start(t)
 	alice := f.token("alice")
 	_, first, _ := f.apply("checkout", alice, timeout(250))
-	files := f.startAgents(8, interval)
+	files := f.startAgents(8, interval, nil)
 	allHold := func(want string) func() bool {
 		return func() bool {
 			for _, db := range files {

@@ -136,7 +136,9 @@ func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Han
 				http.Error(w, "pod: longer than 253 characters", http.StatusBadRequest)
 				return
 			}
-			pods.Report(pod, tenants, after)
+			// "healthy" is the agent's probe of its service. An agent that
+			// was not told what to probe leaves it out, and counts as healthy.
+			pods.Report(pod, tenants, after, q.Get("healthy") != "false")
 			bucket = fleet.Bucket(pod)
 		}
 		// The key is the question: which tenants, after which cursor. The

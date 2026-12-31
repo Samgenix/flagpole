@@ -128,7 +128,7 @@ func TestFetchReturnsVersionsAfterCursor(t *testing.T) {
 	put(t, s, "search", "page_size", "20")
 	last := put(t, s, "checkout", "timeout_ms", "200")
 
-	versions, cursor, err := Fetch(ctx, srv.URL, "", []string{"checkout"}, 0)
+	versions, cursor, err := Fetch(ctx, srv.URL, "", []string{"checkout"}, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,11 +140,11 @@ func TestFetchReturnsVersionsAfterCursor(t *testing.T) {
 		t.Fatalf("unexpected last version: %+v", v)
 	}
 
-	if both, _, err := Fetch(ctx, srv.URL, "", []string{"checkout", "search"}, 0); err != nil || len(both) != 3 {
+	if both, _, err := Fetch(ctx, srv.URL, "", []string{"checkout", "search"}, 0, ""); err != nil || len(both) != 3 {
 		t.Fatalf("two tenants: %d versions, %v; want 3", len(both), err)
 	}
 
-	none, same, err := Fetch(ctx, srv.URL, "", []string{"checkout"}, cursor)
+	none, same, err := Fetch(ctx, srv.URL, "", []string{"checkout"}, cursor, "")
 	if err != nil || len(none) != 0 || same != cursor {
 		t.Fatalf("at the latest cursor: %d versions, cursor %d, %v; want 0, %d, nil", len(none), same, err, cursor)
 	}
@@ -154,12 +154,12 @@ func TestFetchReportsFailure(t *testing.T) {
 	srv := httptest.NewServer(api.Handler(storetest.Open(t), fleet.New(), 0))
 
 	// The server refuses a request without tenants.
-	if _, _, err := Fetch(ctx, srv.URL, "", nil, 0); err == nil || !strings.Contains(err.Error(), "400") {
+	if _, _, err := Fetch(ctx, srv.URL, "", nil, 0, ""); err == nil || !strings.Contains(err.Error(), "400") {
 		t.Fatalf("bad request: err = %v, want one naming status 400", err)
 	}
 
 	srv.Close()
-	if _, cursor, err := Fetch(ctx, srv.URL, "", []string{"checkout"}, 7); err == nil || cursor != 7 {
+	if _, cursor, err := Fetch(ctx, srv.URL, "", []string{"checkout"}, 7, ""); err == nil || cursor != 7 {
 		t.Fatalf("server stopped: cursor %d, err %v; want the cursor that was sent and an error", cursor, err)
 	}
 }

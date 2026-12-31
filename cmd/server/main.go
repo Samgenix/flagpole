@@ -26,6 +26,7 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
 	snapshotEvery := flag.Duration("snapshot-every", time.Minute, "how often to write every tenant's snapshot to object storage")
 	feedCache := flag.Duration("feed-cache", 2*time.Second, "how long an answer to a feed request is reused; 0 asks the database on every poll")
+	gateEvery := flag.Duration("gate-every", 2*time.Second, "how often the health gate looks at the rollouts in progress; 0 turns it off, and rollouts then move only by hand")
 	newToken := flag.String("new-token", "", "create an API token for this person, print it once and exit")
 	flag.Parse()
 
@@ -63,6 +64,12 @@ func main() {
 	mux.Handle("/v1/tenants/", writes)
 	mux.Handle("/v1/audit", writes)
 	mux.Handle("/", api.Handler(s, pods, *feedCache))
+
+	// The health gate runs beside the HTTP server too. It reads what the
+	// agents' polls have reported and advances or rolls back by itself.
+	if *gateEvery > 0 {
+		go control.RunGate(context.Background(), s, pods, *gateEvery)
+	}
 
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("listening on %s", *addr)

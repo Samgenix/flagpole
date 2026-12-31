@@ -39,6 +39,11 @@ type PodReport struct {
 	Cursor   int64     `json:"cursor"`    // the last change this pod has stored
 	LastSeen time.Time `json:"last_seen"` // when its latest poll arrived, by the server's clock
 	Stale    bool      `json:"stale"`     // true when it has missed several polls
+	// What the pod's agent found when it probed its service, counted over the
+	// reports in a row since the pod's cursor last changed. One of the two is
+	// always 0. The health gate reads them (internal/control/gate.go).
+	Healthy int `json:"healthy"` // reports in a row that said the service is healthy
+	Failed  int `json:"failed"`  // reports in a row that said it is not
 }
 
 // Fleet holds the last report of each pod in memory. Nothing is lost that
@@ -60,11 +65,26 @@ func New() *Fleet {
 	return &Fleet{StaleAfter: 30 * time.Second, ForgetAfter: 10 * time.Minute, pods: map[string]PodReport{}}
 }
 
-// Report records one poll.
-func (f *Fleet) Report(pod string, tenants []string, cursor int64) {
+// Report records one poll. healthy is what the agent's probe of its service
+// said just before the poll.
+func (f *Fleet) Report(pod string, tenants []string, cursor int64, healthy bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.pods[pod] = PodReport{Pod: pod, Tenants: tenants, Cursor: cursor, LastSeen: time.Now().UTC()}
+	p := PodReport{Pod: pod, Tenants: tenants, Cursor: cursor, LastSeen: time.Now().UTC()}
+	// The counts carry on only while the pod holds the same versions. At a
+	// new cursor they start from 0: a pod that has just been given a new
+	// version must earn its healthy reports with that version, and failures
+	// from before the version arrived are not that version's fault.
+	if before := f.pods[pod]; before.Cursor == cursor {
+		p.Healthy, p.Failed = before.Healthy, before.Failed
+	}
+	// "In a row": one report of the other kind starts the count again.
+	if healthy {
+		p.Healthy, p.Failed = p.Healthy+1, 0
+	} else {
+		p.Healthy, p.Failed = 0, p.Failed+1
+	}
+	f.pods[pod] = p
 }
 
 // List returns every pod heard from recently, sorted by pod ID.

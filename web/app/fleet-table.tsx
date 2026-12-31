@@ -9,6 +9,7 @@ type Pod = {
   cursor: number; // the last change the pod has stored: a config version or a rollout step
   last_seen: string; // when its latest poll reached the server
   stale: boolean; // the server has not heard from it for several polls
+  failed: number; // polls in a row in which its agent reported the service unhealthy
 };
 
 export default function FleetTable() {
@@ -55,7 +56,7 @@ export default function FleetTable() {
                       {new Date(p.last_seen).toLocaleTimeString()}
                     </time>
                   </td>
-                  <td>{p.stale ? "stale: stopped polling" : "live"}</td>
+                  <td className={!p.stale && p.failed > 0 ? "problem" : undefined}>{status(p)}</td>
                 </tr>
               ))}
             </tbody>
@@ -73,6 +74,18 @@ export default function FleetTable() {
       </p>
     </section>
   );
+}
+
+// status is a pod's state in words. The agent's health report is what the
+// health gate reads when a change is being rolled out.
+function status(p: Pod): string {
+  if (p.stale) {
+    return "stale: stopped polling";
+  }
+  if (p.failed > 0) {
+    return `live; service unhealthy for ${p.failed} ${p.failed === 1 ? "poll" : "polls"} in a row`;
+  }
+  return "live";
 }
 
 // summary is one sentence for the whole fleet, e.g.

@@ -1,6 +1,7 @@
 // Command demo is a small service that shows configs in use: it answers /
 // with a greeting, /flag with a flag's state for one user and /variant with
 // the user's variant of an experiment, all read through the flagpole client.
+// /healthz says whether it can work with the configs it has.
 package main
 
 import (
@@ -30,6 +31,17 @@ func handler(c *client.Client) http.Handler {
 	// Read on every request: a change shows up without a restart.
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, c.String(tenant, greetingKey, defaultGreeting))
+	})
+	// GET /healthz: can this service do its job with the configs it has?
+	// The pod's agent asks before each poll and passes the answer to the
+	// server, which is how a rollout learns that a config that passed
+	// validation still broke the service. Here "broken" is an empty greeting.
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if c.String(tenant, greetingKey, defaultGreeting) == "" {
+			http.Error(w, "the greeting is empty: nothing to answer with", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprintln(w, "ok")
 	})
 	// GET /flag?user=ada&country=NG answers on or off. The Node demo
 	// (client-ts/demo) has the same route and gives the same user the same answer.

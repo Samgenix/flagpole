@@ -110,7 +110,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./internal/control/...`; on kind with 20 demo pods.
   - Depends on: T8, T10 (the cache key gains the rollout bucket).
 
-- [ ] **T15: Health gate and automatic rollback** (M) — **STUDY**
+- [x] **T15: Health gate and automatic rollback** (M) — **STUDY**
   - The agent probes its service container's health endpoint and reports the result with each poll. The server advances a rollout stage by stage while reports stay healthy and rolls back after several failed reports in a row. The status page gains a rollout bar.
   - Accept: a config that makes the demo unhealthy stops at the first stage and rolls back with no human action. A healthy rollout reaches 100%. One failed probe alone does not trigger a rollback.
   - Verify: `go test ./internal/control/...`; `make kind-smoke-badconfig`.

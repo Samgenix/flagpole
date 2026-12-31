@@ -63,9 +63,10 @@ func (s *Store) Rollout(ctx context.Context, tenant, key string) (Rollout, error
 // Rollouts returns the rollouts that changed most recently, newest first:
 // every one in progress, and the latest that have ended.
 func (s *Store) Rollouts(ctx context.Context) ([]Rollout, error) {
-	// shortcut: the newest 20, which holds every rollout in progress while
-	// fewer than 20 run at once; page it when there are more.
-	rows, err := s.pool.Query(ctx, `SELECT `+rolloutColumns+` FROM rollouts ORDER BY step_seq DESC LIMIT 20`)
+	// shortcut: 20 rows, those in progress first, which holds every rollout
+	// in progress while fewer than 20 run at once; page it when there are more.
+	rows, err := s.pool.Query(ctx,
+		`SELECT `+rolloutColumns+` FROM rollouts ORDER BY state IN ('active', 'paused') DESC, step_seq DESC LIMIT 20`)
 	if err != nil {
 		return nil, err
 	}

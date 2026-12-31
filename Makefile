@@ -1,4 +1,4 @@
-.PHONY: test validate up down run kind-up kind-smoke kind-down
+.PHONY: test validate up down run kind-up kind-smoke kind-smoke-badconfig kind-down
 
 # Pass a POSTGRES_PASSWORD override from .env to the Go commands, as Compose does.
 -include .env
@@ -46,6 +46,10 @@ kind-up:
 
 kind-smoke:
 	./scripts/kind-smoke.sh
+
+# The health gate: a healthy change finishes by itself, a bad one is rolled back.
+kind-smoke-badconfig:
+	./scripts/kind-smoke-badconfig.sh
 
 kind-down:
 	kind delete cluster --name flagpole

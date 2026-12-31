@@ -35,6 +35,9 @@ spec:
             - "-tenants=demo"
             - "-db=/flagpole/flagpole.db"
             - "-addr=0.0.0.0:8081"
+            # Before each poll the agent asks the service in the same pod
+            # whether it is healthy, and reports the answer to the server.
+            - "-health=http://127.0.0.1:8000/healthz"
           # /readyz answers 200 once the file holds configs: from the snapshot,
           # or from the first successful sync. The demo never starts before that.
           startupProbe:

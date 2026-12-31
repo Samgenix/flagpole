@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) and assign users to experiment variants inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. The status page also lists every flag and experiment with its current state. A change to a config that already has a version goes out in stages: the server hashes each pod's name into a bucket and answers each poll with the version that pod should hold, so 1%, then 10%, 50% and 100% of the pods get it, and an owner can advance, pause or roll back the rollout with one command. Rolling back, to the version before or to any earlier one, writes a new version that copies it. The health gate that advances and rolls back by itself, and exposure events, are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) and assign users to experiment variants inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. The status page also lists every flag and experiment with its current state. A change to a config that already has a version goes out in stages: the server hashes each pod's name into a bucket and answers each poll with the version that pod should hold, so 1%, then 10%, 50% and 100% of the pods get it, and an owner can advance, pause or roll back the rollout with one command. Rolling back, to the version before or to any earlier one, writes a new version that copies it. Each agent probes its service's health endpoint and reports the answer with its poll. A health gate in the server advances a rollout while the pods in its stage report healthy and rolls it back by itself when they do not, and the status page shows each rollout's stage and outcome. Exposure events are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -171,6 +171,26 @@ go run ./cmd/flagpole rollback -to 3 demo greeting    # a new version that copie
 
 Each of these is in the audit log with the person who did it. Only an owner of the tenant may do them.
 
+### Health gate
+
+Nobody has to type `advance`. Started with `-health <URL>`, an agent asks its service's health endpoint before each poll and sends the answer with the poll. In the server a loop, the health gate, looks at every rollout in progress every two seconds (`-gate-every`):
+
+- when every pod in the stage has reported healthy three times in a row with the new version, it advances the rollout, and after 100% ends it as done;
+- when any pod in the stage has reported unhealthy three times in a row, it rolls the change back, the same way `flagpole rollback` does;
+- a paused rollout is never advanced, but is still rolled back if its pods fail.
+
+Three in a row, so one slow answer from a health endpoint changes nothing. The counts start again when a pod is given a new version or a new stage begins, so each stage is judged on reports made with the new version. An agent started without `-health` counts as healthy, so the two local agents above move a rollout on by time alone, about 20 seconds a stage. To step through the stages by hand as in the example above, `pause` the rollout first or start the server with `-gate-every 0`.
+
+The demo service has a health endpoint that fails when its greeting is empty, which is a valid string and a useless greeting:
+
+```bash
+go run ./cmd/agent -tenants demo -db demo.db -health http://127.0.0.1:8000/healthz    # instead of the agent started above
+curl -i 127.0.0.1:8000/healthz     # 200 ok; 503 while the greeting is ""
+curl 127.0.0.1:8080/v1/fleet       # per pod: "healthy" and "failed", the reports in a row
+```
+
+What the gate did is in the audit log and the version history under the name `health-gate`.
+
 ### On a local Kubernetes cluster
 
 This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, MinIO, the server, the status page, five pods of the Go demo and two of the Node demo. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
@@ -178,9 +198,10 @@ This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a on
 ```bash
 make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
 make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag and an experiment, apply a change in stages and roll it back, then start a new pod with the server scaled to zero
+make kind-smoke-badconfig   # the health gate: a healthy staged change finishes by itself, then an empty greeting stops at the first stage and is rolled back; about three minutes
 make kind-down    # delete the cluster
 ```
 
-While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Run `make kind-smoke` again and watch the rows move to the new version, and the flag `demo/new_checkout` change its rollout. The smoke test creates its own token inside the cluster and owns the `demo` tenant there.
+While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Run `make kind-smoke` again and watch the rows move to the new version, and the flag `demo/new_checkout` change its rollout. The smoke test creates its own token inside the cluster and owns the `demo` tenant there. Run `make kind-smoke-badconfig` with the page open and the Rollouts table shows each stage, then the rollback and the pod that caused it, while the Fleet table shows that pod's service as unhealthy.
 
 The manifests are in [`k8s/`](k8s/demo.yaml); `demo.yaml` and `demo-node.yaml` are the ones with the sidecar.

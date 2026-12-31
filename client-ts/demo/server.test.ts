@@ -33,4 +33,19 @@ test("the demo answers with the greeting, the flag and the variant", async (t) =
   assert.equal(await get("/variant?user=ada"), "blue\n");
   assert.equal(await get("/variant?user=user-1"), "green\n");
   assert.equal((await fetch(base + "/nothing-here")).status, 404);
+  assert.equal((await fetch(base + "/healthz")).status, 200);
+});
+
+test("the demo reports unhealthy when the greeting is empty", async (t) => {
+  const path = tempFile();
+  write(path, 1, "greeting", '""', "demo");
+  const c = new Client(path);
+  const server = createServer(handler(c)).listen(0, "127.0.0.1");
+  t.after(() => {
+    server.close();
+    c.close();
+  });
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  assert.equal((await fetch(base + "/healthz")).status, 503);
 });

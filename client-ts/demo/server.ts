@@ -1,7 +1,8 @@
 // A small Node service that shows configs in use, the twin of the Go demo in
 // cmd/demo: it answers / with a greeting, /flag with a flag's state for one
 // user and /variant with the user's variant of an experiment, all read
-// through the flagpole client.
+// through the flagpole client. /healthz says whether it can work with the
+// configs it has.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { parseArgs } from "node:util";
 
@@ -21,6 +22,15 @@ export function handler(c: Client) {
     } else if (url.pathname === "/") {
       // Read on every request: a change shows up without a restart.
       res.end(c.string(TENANT, "greeting", "hello") + "\n");
+    } else if (url.pathname === "/healthz") {
+      // Can this service do its job with the configs it has? The pod's agent
+      // asks before each poll and tells the server. As in the Go demo,
+      // "broken" is an empty greeting.
+      if (c.string(TENANT, "greeting", "hello") === "") {
+        res.writeHead(503).end("the greeting is empty: nothing to answer with\n");
+      } else {
+        res.end("ok\n");
+      }
     } else if (url.pathname === "/flag") {
       // GET /flag?user=ada&country=NG answers on or off, as the Go demo does.
       const attributes = { country: url.searchParams.get("country") ?? "" };

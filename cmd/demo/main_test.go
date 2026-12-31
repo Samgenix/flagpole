@@ -103,4 +103,27 @@ func TestGreetingFlagAndExperimentChangeWithoutARestart(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+
+	// A config that is valid and still breaks the service: an empty greeting.
+	// The demo says so on /healthz, which is what the pod's agent probes.
+	health := func() int {
+		resp, err := http.Get(demo.URL + "/healthz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := health(); got != http.StatusOK {
+		t.Fatalf("/healthz with a greeting: status %d, want 200", got)
+	}
+	if _, err = s.Put(ctx, tenant, greetingKey, json.RawMessage(`{"type":"string"}`), json.RawMessage(`""`), "test"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); health() != http.StatusServiceUnavailable; {
+		if time.Now().After(deadline) {
+			t.Fatalf("5s after the greeting was emptied /healthz still answers %d, want 503", health())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
