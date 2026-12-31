@@ -149,3 +149,39 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 - **Why:** a service only ever asks "what is the value now"; history lives in PostgreSQL. If readiness dropped during a server outage, Kubernetes would take healthy pods out of service for a problem they can ride out on their last known values.
 - **Tradeoff:** a pod can serve stale values for as long as the server is down, and nothing local shows how a value changed over time.
 - **Interview answer:** "The data plane must not depend on the control plane being up. Stale config is better than no service."
+
+## 17. The client keeps configs in memory and asks SQLite once a second whether the file changed
+
+- **Status:** proposed (chosen while building T4; Samuel to confirm).
+- **Options:** read the file in every getter; watch the file with a library; compare the file's modified time; or ask SQLite for its change counter on a timer. For the getters: return an error, or return a default the caller supplies.
+- **Choice:** the client loads every config into a map when it opens. Once a second it reads `PRAGMA data_version`, a number SQLite changes when another connection commits, and reloads the whole table when that number has moved. Getters take a tenant, a key and a default; a config that is missing or of another type returns the default. Opening fails if the file does not exist.
+- **Why:** a getter is on the request path, so it must not touch the disk. The change counter needs no new dependency and is correct in write-ahead-log mode, where writes land in the `-wal` file and the main file's modified time does not move. The table is small, so reloading all of it is simpler than working out what changed.
+- **Tradeoff:** a change reaches the service up to one second after it reaches the file. A getter asked for the wrong type gives the default without saying so. The client depends on the agent having created the file first, which the sidecar start order guarantees in a pod.
+- **Interview answer:** "Reading a config is a map lookup. A background loop asks SQLite one cheap question a second, and only reloads when the agent has written something."
+
+## 18. An agent's poll is also its report, and the server keeps the last one per pod in memory
+
+- **Status:** proposed (chosen while building T5; Samuel to confirm).
+- **Options:** a separate report request after each poll, or the pod's name on the poll itself. Keep the reports in Postgres or in the server's memory. For freshness: let the server assume a pod holds what it was just sent, wait for the pod's next poll, or have the agent poll again at once after storing a change.
+- **Choice:** the agent adds its pod name to the feed request; the cursor it already sends is the version it holds, and the server notes when the request arrived. Reports live in a map in the server. A pod is shown as stale after 30 seconds without a poll (three missed polls) and dropped after 10 minutes. After a sync that stored new versions, the agent polls once more straight away.
+- **Why:** no extra request per poll and no database write per poll. A poll states the cursor the pod held before it, so without the immediate second poll the server would learn about a new version a whole interval late. Assuming the pod holds what it was sent would be wrong whenever its local write fails. The server judges staleness by its own clock, so a browser's clock does not matter.
+- **Tradeoff:** the list is lost when the server restarts and fills again within one poll. It is only correct with one server replica. Each change costs every pod one extra request. The 30 seconds and 10 minutes are judgements, not measurements. The report does not carry the agent's last error; a pod that cannot write its file shows up only as a version that stops moving.
+- **Interview answer:** "The poll already says who is asking and what they have, so I recorded that. I report what a pod confirmed, not what I sent it, because those differ exactly when something is broken."
+
+## 19. The status page reads through its own route and shows the raw version
+
+- **Status:** proposed (chosen while building T5; Samuel to confirm).
+- **Options:** let the browser call the Go server directly, which needs cross-origin headers there; or have the page call a route in the Next.js app that calls the server. Show each pod as "up to date" or "behind", or show the version number it holds.
+- **Choice:** the browser asks the page's own `/api/fleet` route every 2 seconds, and that route asks the server. The table shows each pod's version number, when it last polled, and "live" or "stale" in words.
+- **Why:** the browser only ever talks to the origin that served the page, and the server's address stays a setting of the web app. A pod's cursor moves only for the tenants it subscribes to, so comparing it with the newest version overall would call a healthy pod "behind".
+- **Tradeoff:** one more hop for each refresh. A reader has to compare version numbers by eye to see that a change has finished spreading; the one-line summary above the table counts pods per version to help.
+- **Interview answer:** "I showed the fact the system knows, the version each pod holds, and did not derive a status I could get wrong."
+
+## 20. On Kubernetes: one image recipe, the same user in both containers, and a startup probe that holds the service back
+
+- **Status:** proposed (chosen while building T6; Samuel to confirm).
+- **Options:** a Dockerfile per Go program, or one built with an argument. Gate the service container on the agent's readiness probe or on its startup probe. Make the server wait for the database, or let it exit and be restarted.
+- **Choice:** one Dockerfile builds server, agent and demo, chosen by a build argument; the status page has its own. The final image has no shell and runs as user 65532, and the pod sets that user for both containers. The agent is an init container with `restartPolicy: Always`, with a startup probe on `/readyz`. The server exits if Postgres is not reachable and Kubernetes starts it again. Its readiness probe is a real feed request.
+- **Why:** three Dockerfiles would differ in one word. SQLite in write-ahead-log mode needs the reader to create a small file beside the database, so both containers must be the same user; in a running pod the three SQLite files were all owned by 65532. For a sidecar of this kind Kubernetes waits for the startup probe before starting the other containers, so that is the probe that enforces "agent first". The smoke test proves it: a pod whose agent has no server to sync from still had its demo container waiting 10 seconds later.
+- **Tradeoff:** the spec says "a Dockerfile per service" and this is one file for three. An image without a shell cannot be opened for debugging. The server restarted 3 times on the first deploy while Postgres came up. No pod has CPU or memory limits, and the cluster's Postgres loses its data with its pod.
+- **Interview answer:** "The sidecar shares a file with the service, so they share a user ID, and Kubernetes will not start the service until the agent has synced once. I tested that by giving an agent nothing to sync from."
