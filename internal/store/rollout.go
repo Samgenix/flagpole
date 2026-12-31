@@ -107,7 +107,7 @@ func (s *Store) Step(ctx context.Context, r Rollout, to Stage, state, person, pa
 	if err := audit(ctx, tx, person, r.Tenant, path, "accepted", fmt.Sprintf("%s: version %d at %s", r.Key, r.Seq, detail)); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	return s.commit(ctx, tx)
 }
 
 // Rollback makes an earlier version of a config the current one again, by
@@ -175,7 +175,7 @@ func (s *Store) Rollback(ctx context.Context, tenant, key string, to int64, pers
 	if err := audit(ctx, tx, person, tenant, path, "accepted", detail); err != nil {
 		return v, err
 	}
-	return v, tx.Commit(ctx)
+	return v, s.commit(ctx, tx)
 }
 
 // IsOwner reports whether person is one of the tenant's stored owners.

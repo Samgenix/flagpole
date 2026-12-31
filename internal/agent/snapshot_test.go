@@ -60,13 +60,15 @@ func TestAfterTheSnapshotTheAgentAsksOnlyForWhatCameAfter(t *testing.T) {
 	var asked []int64
 	feed := api.Handler(s, fleet.New(), 0)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-		mu.Lock()
-		asked = append(asked, after)
-		mu.Unlock()
+		if r.URL.Path == "/v1/changes" { // not the stream, which an agent in push mode opens too
+			after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+			mu.Lock()
+			asked = append(asked, after)
+			mu.Unlock()
+		}
 		feed.ServeHTTP(w, r)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close) // after the agent has stopped: Close waits for an open stream
 
 	db, path := openFile(t)
 	r := run(t, &Agent{Server: srv.URL, Snapshots: snapshots, Tenants: []string{"checkout"}, DB: db, Interval: testInterval}, path)
@@ -135,7 +137,7 @@ func TestAMissingSnapshotMeansAFullFetch(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(api.Handler(s, fleet.New(), 0))
-	defer srv.Close()
+	t.Cleanup(srv.Close) // after the agent has stopped: Close waits for an open stream
 
 	db, path := openFile(t)
 	r := run(t, &Agent{Server: srv.URL, Snapshots: snapshots, Tenants: []string{"checkout", "search"}, DB: db, Interval: testInterval}, path)

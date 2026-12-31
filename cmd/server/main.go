@@ -1,5 +1,6 @@
 // Command server is the flagpole backend: it stores configs in Postgres,
-// accepts changes from tenant owners and serves the change feed that agents poll.
+// accepts changes from tenant owners and serves the change feed that agents
+// poll, and the stream that tells them when to.
 package main
 
 import (
@@ -80,7 +81,7 @@ func main() {
 		go exposure.Run(context.Background(), s, strings.Split(*kafka, ","), exposure.Topic, exposure.Group)
 	}
 
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, ConnState: api.ConnState}
 	log.Printf("listening on %s", *addr)
 	log.Fatal(srv.ListenAndServe())
 }

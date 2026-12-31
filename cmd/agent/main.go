@@ -29,6 +29,7 @@ func main() {
 	db := flag.String("db", "flagpole.db", "path of the SQLite file to write")
 	health := flag.String("health", "", "URL of the service container's health endpoint, e.g. http://127.0.0.1:8000/healthz; probed before each poll and reported to the server; empty probes nothing")
 	kafka := flag.String("kafka", "", "comma-separated Kafka brokers to publish exposure events to, e.g. 127.0.0.1:9092; empty drops them")
+	stream := flag.Bool("stream", false, "push delivery: also keep the server's change stream open and sync as soon as it says something changed; the agent still polls, and polling alone delivers whenever the stream is down")
 	addr := flag.String("addr", "127.0.0.1:8081", "address to serve /readyz on and to take exposure events on")
 	// In Kubernetes a container's hostname is its pod's name.
 	hostname, _ := os.Hostname()
@@ -44,7 +45,7 @@ func main() {
 	}
 	defer conn.Close()
 
-	a := &agent.Agent{Server: *server, Pod: *pod, Tenants: strings.Split(*tenants, ","), Snapshots: *snapshots, Health: *health, DB: conn, Interval: agent.PollInterval}
+	a := &agent.Agent{Server: *server, Pod: *pod, Tenants: strings.Split(*tenants, ","), Snapshots: *snapshots, Health: *health, DB: conn, Interval: agent.PollInterval, Stream: *stream}
 
 	if *kafka != "" {
 		// This does not connect yet: the agent starts and syncs configs

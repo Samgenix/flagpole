@@ -1,8 +1,10 @@
 // Package agent is the sidecar: it copies config versions from the server's
-// change feed into a SQLite file that the service container reads.
+// change feed into a SQLite file that the service container reads. It polls
+// the feed; in push mode the server's stream also tells it when to.
 package agent
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"database/sql"
@@ -41,13 +43,28 @@ type Version struct {
 // A request slower than this counts as a failed poll.
 var client = &http.Client{Timeout: 5 * time.Second}
 
+// streamSilence is how long a stream may say nothing before the agent takes
+// the connection for dead. The server repeats its line every 15 seconds
+// (api.StreamBeat), so this is three missed lines.
+const streamSilence = 45 * time.Second
+
 // Fetch calls the change feed once. It returns the versions after the given
 // cursor, oldest first, and the cursor to pass next time. The request doubles
 // as this pod's report to the server: it carries the pod ID, and "after" is
 // the cursor the pod holds. health is "true" or "false", what the agent's
 // probe of its service said, or "" when there was no probe.
 func Fetch(ctx context.Context, server, pod string, tenants []string, after int64, health string) ([]Version, int64, error) {
+	return fetch(ctx, server, pod, tenants, after, health, -1)
+}
+
+// fetch is Fetch for an agent in push mode: change is the latest number the
+// stream gave it, which makes the server answer from after that write (see
+// /v1/stream in package api). -1 sends none.
+func fetch(ctx context.Context, server, pod string, tenants []string, after int64, health string, change int64) ([]Version, int64, error) {
 	q := url.Values{"tenants": {strings.Join(tenants, ",")}, "after": {strconv.FormatInt(after, 10)}}
+	if change >= 0 {
+		q.Set("change", strconv.FormatInt(change, 10))
+	}
 	if pod != "" {
 		q.Set("pod", pod)
 	}
@@ -95,6 +112,15 @@ type Agent struct {
 	Kafka    *kgo.Client
 	DB       *sql.DB       // from Open
 	Interval time.Duration // PollInterval in production; tests use a shorter one
+	// Stream is push delivery: the agent also keeps the server's stream open
+	// and syncs as soon as a line says something changed. It still polls
+	// every Interval, which is its report to the server and what delivers
+	// changes whenever the stream is down.
+	Stream bool
+
+	silence   time.Duration // streamSilence, unless a test sets a shorter one
+	streaming atomic.Bool   // the stream is open and has sent a line
+	change    atomic.Int64  // the number on the stream's latest line; -1 before the first
 
 	ready    atomic.Bool               // set once by Run, read by /readyz
 	lastSync atomic.Pointer[time.Time] // when a sync last succeeded; nil before the first
@@ -106,6 +132,7 @@ type Agent struct {
 // reading the logs.
 type Status struct {
 	Ready     bool       `json:"ready"`
+	Streaming bool       `json:"streaming"`  // push mode, and the stream is open right now
 	Cursor    int64      `json:"cursor"`     // last version sequence number in the file
 	LastSync  *time.Time `json:"last_sync"`  // null until the first successful sync
 	LastError string     `json:"last_error"` // of the most recent sync; "" if it worked
@@ -133,7 +160,7 @@ func (a *Agent) Handler() http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		st := Status{Ready: a.ready.Load(), Cursor: cursor, LastSync: a.lastSync.Load(), ExposuresDropped: a.dropped.Load()}
+		st := Status{Ready: a.ready.Load(), Streaming: a.streaming.Load(), Cursor: cursor, LastSync: a.lastSync.Load(), ExposuresDropped: a.dropped.Load()}
 		if e := a.lastErr.Load(); e != nil {
 			st.LastError = *e
 		}
@@ -144,9 +171,19 @@ func (a *Agent) Handler() http.Handler {
 	return mux
 }
 
-// Run is the poll loop: sync at once, then about every a.Interval, until ctx
-// is cancelled. It returns nil when that happens.
+// Run is the poll loop: sync at once, then about every a.Interval, and in
+// push mode also whenever the stream says something changed, until ctx is
+// cancelled. It returns nil when that happens.
 func (a *Agent) Run(ctx context.Context) error {
+	// The stream runs beside the loop and only ever shortens its wait. If it
+	// is down, or was never asked for, nothing arrives here and the loop is
+	// the plain poll loop.
+	wake := make(chan struct{}, 1)
+	a.change.Store(-1)
+	if a.Stream {
+		go a.listen(ctx, wake)
+	}
+
 	// Before the first poll: can the file be served already? Then the pod is
 	// ready whether or not the server answers.
 	start := time.Now()
@@ -188,18 +225,97 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.lastErr.Store(&msg)
 		}
 
-		// Jitter: wait between 90% and 110% of the interval. The pods of a
-		// deployment start together; with an exact interval every agent in
-		// the fleet would hit the server in the same instant, every time.
-		wait := a.Interval*9/10 + rand.N(a.Interval/5)
-
-		// Sleep until the timer fires or we are told to stop, whichever is first.
+		// Jitter: the wait is between 90% and 110% of the interval. The pods
+		// of a deployment start together; with an exact interval every agent
+		// in the fleet would hit the server in the same instant, every time.
+		// Sleep until the timer fires, the stream says something changed, or
+		// we are told to stop, whichever is first.
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(wait):
+		case <-time.After(a.jittered()):
+		case <-wake:
 		}
 	}
+}
+
+// jittered returns a wait between 90% and 110% of the poll interval.
+func (a *Agent) jittered() time.Duration {
+	return a.Interval*9/10 + rand.N(a.Interval/5)
+}
+
+// listen keeps the server's stream open for as long as the agent runs. When
+// the stream ends, for whatever reason, it waits about one poll interval and
+// opens it again; the poll loop delivers changes in the meantime.
+func (a *Agent) listen(ctx context.Context, wake chan<- struct{}) {
+	for {
+		err := a.stream(ctx, wake)
+		a.streaming.Store(false)
+		if ctx.Err() != nil {
+			return
+		}
+		log.Printf("change stream ended, polling until it is back: %v", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(a.jittered()):
+		}
+	}
+}
+
+// stream opens the stream once and reads it until it ends. Each line is a
+// number that goes up with every write on the server. A number other than
+// the one before wakes the poll loop; the first line of a stream always
+// does, so whatever was written while no stream was open is fetched at once.
+func (a *Agent) stream(ctx context.Context, wake chan<- struct{}) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Cancelling the request is how a read is given a deadline: the timer is
+	// set back at every line, and if it ever fires the read below fails.
+	quiet := a.silence
+	if quiet == 0 {
+		quiet = streamSilence
+	}
+	silence := time.AfterFunc(quiet, cancel)
+	defer silence.Stop()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.Server+"/v1/stream", nil)
+	if err != nil {
+		return err
+	}
+	// Not the polls' client: that one gives up on a response after 5 seconds.
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	last := int64(-1)
+	lines := bufio.NewScanner(resp.Body)
+	for lines.Scan() {
+		silence.Reset(quiet)
+		var line struct {
+			Change int64 `json:"change"`
+		}
+		if err := json.Unmarshal(lines.Bytes(), &line); err != nil {
+			return fmt.Errorf("line %q: %w", lines.Text(), err)
+		}
+		a.streaming.Store(true)
+		a.change.Store(line.Change)
+		if line.Change != last {
+			last = line.Change
+			select {
+			case wake <- struct{}{}:
+			default: // a wake-up is already waiting; one sync covers both
+			}
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return err
+	}
+	return errors.New("the server closed it")
 }
 
 // sync is one round: read the stored cursor, ask the server for what came
@@ -217,7 +333,7 @@ func (a *Agent) sync(ctx context.Context) (int, error) {
 	if a.Health != "" {
 		health = strconv.FormatBool(a.probe(ctx))
 	}
-	versions, next, err := Fetch(ctx, a.Server, a.Pod, a.Tenants, cursor, health)
+	versions, next, err := fetch(ctx, a.Server, a.Pod, a.Tenants, cursor, health, a.change.Load())
 	if err != nil {
 		return 0, err
 	}

@@ -1,4 +1,4 @@
-.PHONY: test validate up down run kind-up kind-smoke kind-smoke-badconfig kind-down failure-tests bench
+.PHONY: test validate up down run kind-up kind-smoke kind-smoke-push kind-smoke-badconfig kind-down failure-tests bench
 
 # Pass a POSTGRES_PASSWORD override from .env to the Go commands, as Compose does.
 -include .env
@@ -6,8 +6,11 @@ export
 
 # -count=1: always run, because the tests' input is a database, not only files.
 # Then the TypeScript client: a type check and its tests (Node 24 or newer).
+# The agent and rollout tests run twice: as written (agents that poll), and
+# again with every agent they start in push mode (-stream).
 test: up
 	go test -count=1 -race ./...
+	FLAGPOLE_TEST_STREAM=1 go test -count=1 -race ./internal/agent ./internal/control
 	cd client-ts && { [ -d node_modules ] || npm ci; } && npm test
 
 # Check the example config files, as CI does.
@@ -52,6 +55,11 @@ kind-up:
 
 kind-smoke:
 	./scripts/kind-smoke.sh
+
+# The same checks with every agent in push mode (-stream), and three more
+# about the stream itself. Leaves the cluster in pull mode.
+kind-smoke-push:
+	MODE=push ./scripts/kind-smoke.sh
 
 # The health gate: a healthy change finishes by itself, a bad one is rolled back.
 kind-smoke-badconfig:

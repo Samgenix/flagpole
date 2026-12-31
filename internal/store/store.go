@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,6 +21,38 @@ var schemaSQL string
 type Store struct {
 	pool    *pgxpool.Pool
 	queries atomic.Int64 // SQL statements sent so far
+
+	// For the change stream (package api), see Changed.
+	mu      sync.Mutex
+	writes  int64         // writes committed by this process so far
+	changed chan struct{} // closed at the next one
+}
+
+// Changed returns how many writes this store has committed, and a channel
+// that is closed when the next one commits. A write is anything the change
+// feed can show: a new version or a step of a rollout.
+// shortcut: this process's own writes only, so with several server replicas a
+// stream would miss the writes made through another; use Postgres
+// LISTEN/NOTIFY before running more than one. Agents still poll, so a missed
+// write arrives one poll late and is never lost.
+func (s *Store) Changed() (int64, <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.writes, s.changed
+}
+
+// commit ends a write, and tells whoever waits on Changed once it is visible
+// to readers.
+func (s *Store) commit(ctx context.Context, tx pgx.Tx) error {
+	err := tx.Commit(ctx)
+	if err == nil {
+		s.mu.Lock()
+		s.writes++
+		close(s.changed)
+		s.changed = make(chan struct{})
+		s.mu.Unlock()
+	}
+	return err
 }
 
 // Queries returns how many SQL statements this store has sent to Postgres.
@@ -66,7 +99,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{}
+	s := &Store{changed: make(chan struct{})}
 	config.ConnConfig.Tracer = s // count every statement, see Queries
 	if s.pool, err = pgxpool.NewWithConfig(ctx, config); err != nil {
 		return nil, err
@@ -101,7 +134,7 @@ func (s *Store) Put(ctx context.Context, tenant, key string, schema, value json.
 	if err := insertVersion(ctx, tx, &v, ""); err != nil {
 		return v, err
 	}
-	return v, tx.Commit(ctx)
+	return v, s.commit(ctx, tx)
 }
 
 // insertVersion writes v as the next version of its config, creating the

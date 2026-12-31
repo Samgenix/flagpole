@@ -41,6 +41,7 @@ func startAgent(t *testing.T, server string, interval time.Duration) *running {
 // run runs a.Run in the background until the test ends.
 func run(t *testing.T, a *Agent, path string) *running {
 	t.Helper()
+	a.Stream = a.Stream || streamByDefault
 	runCtx, cancel := context.WithCancel(ctx)
 	r := &running{Agent: a, path: path, cancel: cancel, done: make(chan struct{})}
 	go func() {
@@ -97,7 +98,7 @@ func (r *running) eventually(t *testing.T, within time.Duration, what string, ok
 func TestRunDeliversAChangeWithinOnePoll(t *testing.T) {
 	s := storetest.Open(t)
 	srv := httptest.NewServer(api.Handler(s, fleet.New(), 0))
-	defer srv.Close()
+	t.Cleanup(srv.Close) // after the agent has stopped: Close waits for an open stream
 
 	r := startAgent(t, srv.URL, testInterval)
 	file := openReader(t, r.path)
@@ -121,7 +122,7 @@ func TestRunDeliversAChangeWithinOnePoll(t *testing.T) {
 func TestRunSyncsAtOnceAndStopsWhenCancelled(t *testing.T) {
 	s := storetest.Open(t)
 	srv := httptest.NewServer(api.Handler(s, fleet.New(), 0))
-	defer srv.Close()
+	t.Cleanup(srv.Close) // after the agent has stopped: Close waits for an open stream
 	put(t, s, "checkout", "timeout_ms", "100")
 
 	// With an hour between polls, only a sync at start can deliver this.
@@ -204,7 +205,7 @@ func TestRunSurvivesServerOutageAndRecovers(t *testing.T) {
 func TestRunReportsItsNewCursorWithoutWaitingAnInterval(t *testing.T) {
 	s := storetest.Open(t)
 	srv := httptest.NewServer(api.Handler(s, fleet.New(), 0))
-	defer srv.Close()
+	t.Cleanup(srv.Close) // after the agent has stopped: Close waits for an open stream
 	v := put(t, s, "checkout", "timeout_ms", "100")
 
 	// With an hour between polls, the server can only learn that this pod

@@ -201,7 +201,7 @@ func (s *Store) Apply(ctx context.Context, tenant, person string, owners []strin
 			return nil, nil, err
 		}
 	}
-	return applied, staged, tx.Commit(ctx)
+	return applied, staged, s.commit(ctx, tx)
 }
 
 // RecordRejection adds a rejected change to the audit log. path is how it

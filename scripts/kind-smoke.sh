@@ -17,16 +17,32 @@
 #   8. with the server scaled to zero, a new demo pod still starts from the
 #      snapshot and serves the new value.
 # Exits non-zero at the first check that fails.
+#
+# MODE=push runs the same checks with every agent started with -stream, and
+# three more: each pod holds a stream open, a change arrives in a few seconds
+# and not within one poll, and the streams come back after the server was
+# gone. The cluster is put back in pull mode at the end.
 set -euo pipefail
 
 . "$(dirname "$0")/lib.sh"
+MODE=${MODE:-pull}
+[ "$MODE" = pull ] || [ "$MODE" = push ] || fail "MODE=$MODE; want pull or push"
+
+# How many demo pods there should be, Go and Node together.
+demo_pods() {
+  $K get deployment demo demo-node -o jsonpath='{range .items[*]}{.spec.replicas}{"\n"}{end}' | paste -sd+ - | bc
+}
+
+# How many streams the server holds open.
+streams() {
+  curl -fsS "$SERVER/metrics" | sed -n 's/^flagpole_streams_open //p'
+}
 
 # One line per Go demo pod (this script restarts none of them): its name and how often its two containers restarted.
 restarts() {
   $K get pods -l app=demo -o jsonpath='{range .items[*]}{.metadata.name} agent={.status.initContainerStatuses[0].restartCount} demo={.status.containerStatuses[0].restartCount}{"\n"}{end}'
 }
 
-echo "1. The demo container waits for its agent"
 # The demo Deployment again, as one pod whose agent is pointed at a server
 # and a snapshot store that do not exist. Its agent has nothing to fill its
 # file from, so it never becomes ready.
@@ -35,9 +51,30 @@ $K delete deployment demo-blocked --ignore-not-found >/dev/null
 cleanup() {
   $K delete deployment demo-blocked --ignore-not-found --wait=false >/dev/null
   $K scale deployment/server --replicas=1 >/dev/null
+  if [ "$MODE" = push ]; then
+    # The manifests say pull; applying them again takes -stream off.
+    $K apply -f k8s/demo.yaml -f k8s/demo-node.yaml >/dev/null
+    $K rollout status deployment/demo deployment/demo-node --timeout=300s >/dev/null
+    echo "   agents back in pull mode"
+  fi
   rm -rf "${dir:-}"
 }
 trap cleanup EXIT
+if [ "$MODE" = push ]; then
+  echo "0. Every agent is restarted with -stream"
+  for d in demo demo-node; do
+    $K patch deployment "$d" --type=json -p '[{"op":"add","path":"/spec/template/spec/initContainers/0/args/-","value":"-stream"}]' >/dev/null
+  done
+  $K rollout status deployment/demo deployment/demo-node --timeout=300s >/dev/null
+  want=$(demo_pods)
+  start=$(date +%s)
+  until [ "$(streams)" = "$want" ]; do
+    [ $(($(date +%s) - start)) -lt 60 ] || fail "the server holds $(streams) streams open, want one for each of the $want demo pods"
+    sleep 1
+  done
+  echo "   the server holds $want streams open, one for each demo pod"
+fi
+echo "1. The demo container waits for its agent"
 sed -e 's/name: demo$/name: demo-blocked/' \
   -e 's/app: demo }/app: demo-blocked }/' \
   -e 's/replicas: 5/replicas: 1/' \
@@ -103,10 +140,15 @@ echo "   applied demo/greeting = $greeting as version $seq"
 newest=$(sed -nE 's/.* is now version ([0-9]+).*/\1/p' <<<"$reply" | sort -n | tail -1)
 
 # Ask each pod directly, through the Kubernetes API server's proxy to that pod.
+# In pull mode a pod has the change within a poll (10 seconds) and a cache
+# window; in push mode it must not take a poll. Either way the demo's client
+# library then needs up to a second to notice that the file changed.
+limit=30
+[ "$MODE" = pull ] || limit=5
 start=$(date +%s)
 for pod in $pods; do
   until [ "$($K get --raw "/api/v1/namespaces/flagpole/pods/$pod:8000/proxy/")" = "$greeting" ]; do
-    [ $(($(date +%s) - start)) -lt 30 ] || fail "$pod does not serve $greeting 30s after the change"
+    [ $(($(date +%s) - start)) -lt $limit ] || fail "$pod does not serve $greeting ${limit}s after the change ($MODE mode)"
     sleep 1
   done
   echo "   $pod serves $greeting"
@@ -318,5 +360,16 @@ echo "   new pod $new became Ready in $(($(date +%s) - down_since))s and serves 
 $K scale deployment/server --replicas=1 >/dev/null
 $K rollout status deployment/server --timeout=120s >/dev/null
 echo "   server back"
+if [ "$MODE" = push ]; then
+  # Every stream ended when the server went away. Each agent tries again
+  # about every poll interval, and has been polling in the meantime.
+  want=$(demo_pods)
+  start=$(date +%s)
+  until [ "$(streams 2>/dev/null)" = "$want" ]; do
+    [ $(($(date +%s) - start)) -lt 60 ] || fail "60s after the server returned it holds '$(streams)' streams open, want $want"
+    sleep 1
+  done
+  echo "   all $want agents opened their stream again within $(($(date +%s) - start))s"
+fi
 
 echo "PASS"

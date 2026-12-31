@@ -35,13 +35,14 @@ flowchart LR
     end
 
     agent -->|"poll every 10 s:<br/>cursor, pod name, health"| server
+    server -.->|"with -stream: a line<br/>when something changed"| agent
     minio -.->|"snapshot, when the pod starts"| agent
     agent -.->|publish| kafka
     page["Portal<br/>(reads; owners' changes<br/>with their token)"] -->|"every 2 s"| server
 ```
 
 1. **A change is a file.** Configs are YAML files, one directory per tenant ([`configs/`](configs/)). `flagpole validate` checks them in CI; `flagpole apply` sends a tenant's directory to the server with the caller's API token. The server validates again, checks the caller is one of the tenant's owners, stores a new immutable version in Postgres and writes the audit log, all in one transaction.
-2. **Agents pull.** Each pod runs an agent beside its service. Every 10 seconds (moved by up to 10% either way) it asks the server "what changed after cursor N?" and writes the answer to a SQLite file that the service container can read. The same request tells the server which pod is asking, which version it holds and whether its service is healthy.
+2. **Agents pull.** Each pod runs an agent beside its service. Every 10 seconds (moved by up to 10% either way) it asks the server "what changed after cursor N?" and writes the answer to a SQLite file that the service container can read. The same request tells the server which pod is asking, which version it holds and whether its service is healthy. An agent started with `-stream` (push mode, off by default) also keeps one HTTP response from the server open; a line on it says "something changed", and the agent asks at once instead of at its next turn. It still polls, so nothing depends on the stream staying up.
 3. **Services read a file, not the network.** The Go and TypeScript client libraries keep the file's contents in memory and decide flags and experiment variants locally, by hashing the flag name and the user ID into one of 10,000 buckets. The same user gets the same answer in every pod and in both languages.
 4. **A change goes out in stages.** A change to an existing config reaches 1% of the pods first, then 10%, 50% and 100%. The server decides which pods by hashing the pod's name. A health gate moves the rollout on while the pods that have the change report healthy, and rolls it back when one of them reports unhealthy three times in a row.
 5. **Pods start from a snapshot.** The server writes each tenant's current configs to MinIO. A new pod's agent fills its empty file from there before its first poll, so pods can start while the server is down.
@@ -60,6 +61,7 @@ Every row names a test in this repository that fails if the guarantee is broken.
 | A new pod starts while the server is down | Its agent loads the tenant's snapshot from the object store | `make failure-tests`, check 3; `make kind-smoke`, step 8; `TestANewAgentStartsFromTheSnapshotWhileTheServerIsDown` |
 | A service container never starts without configs | The agent is a native sidecar with a startup probe; Kubernetes starts the service only after the agent's file holds configs | `make kind-smoke`, step 1; `TestWithNoSnapshotAndNoServerTheAgentIsNotReady` |
 | A change reaches every subscribed pod with no restart | Agents poll with a cursor; the client library reloads when the file changes | `make kind-smoke`, step 2; `TestGreetingFlagAndExperimentChangeWithoutARestart` |
+| With `-stream`, staged rollout, the health gate, the snapshot start and readiness during an outage behave as they do without it | The stream carries no versions: it only makes the agent poll sooner, so the same feed decides what each pod gets, and the poll is still the health report | `make test` runs the agent, rollout and gate tests a second time with every agent streaming; `TestWithTheStreamEachStepReachesOnlyThePodsInItsStage`, `TestWhenTheStreamBreaksTheAgentPollsAndTriesTheStreamAgain`; `make kind-smoke-push` |
 | No pod ever misses a version | Writes run one at a time, so no version number becomes visible below a cursor already handed out | `TestConcurrentWritersNothingMissedNothingRepeated` |
 | An invalid config never reaches the pods | The command-line tool rejects it in CI, and the server validates every request again | `TestValidateRejects`, `TestAnInvalidConfigRejectsTheWholeRequest`; the "Validate the config files" step in [CI](.github/workflows/ci.yml) |
 | Only a tenant's owners can change its configs | A token identifies a person; the server checks that person against the owners it has stored, inside the write's transaction | `TestANonOwnersChangeIsRejectedAndLogged`; `make kind-smoke`, step 2 |
@@ -94,6 +96,12 @@ Open the portal at <http://127.0.0.1:13000>, keep it visible, and run the smoke 
 
 ```bash
 make kind-smoke
+```
+
+The same test with every agent in push mode. It restarts the demo pods with `-stream`, checks that the server holds one stream per pod, that a change arrives in a few seconds and not within one poll, and that the streams come back after the server was gone, then puts the cluster back in pull mode.
+
+```bash
+make kind-smoke-push
 ```
 
 Then watch the health gate. A healthy change walks through the stages by itself; an empty greeting, which the demo service reports as unhealthy, stops at the first stage and is rolled back. About three minutes.

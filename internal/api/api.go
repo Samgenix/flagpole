@@ -1,5 +1,5 @@
 // Package api is the data plane's HTTP interface: reading the change feed,
-// listing the pods that poll it, the flags and the rollouts, and a few
+// the stream that says when to read it, listing the pods that poll it, the flags and the rollouts, and a few
 // counters. Writes go through package control.
 package api
 
@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Samgenix/flagpole/internal/fleet"
@@ -160,12 +162,30 @@ func holding(r store.Rollout, pods []fleet.PodReport) int {
 	return n
 }
 
-// Handler serves the feed, the fleet list, the flag list, the rollout list,
+// StreamBeat is how often an idle stream repeats its line. The agent ends a
+// stream that has been silent for three of these (internal/agent).
+var StreamBeat = 15 * time.Second
+
+// conns is how many TCP connections the server has open, for /metrics.
+var conns atomic.Int64
+
+// ConnState keeps that count; cmd/server gives it to its http.Server.
+func ConnState(_ net.Conn, state http.ConnState) {
+	switch state {
+	case http.StateNew:
+		conns.Add(1)
+	case http.StateClosed, http.StateHijacked:
+		conns.Add(-1)
+	}
+}
+
+// Handler serves the feed, the stream, the fleet list, the flag list, the rollout list,
 // the config list, a config's history and /metrics. Feed answers are cached for cacheFor; 0 means every poll
 // asks the database. pods is where each poll is recorded.
 func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Handler {
 	mux := http.NewServeMux()
 	cache := &feedCache{keepFor: cacheFor, entries: map[string]cachedAnswer{}}
+	var streams atomic.Int64 // streams open now, for /metrics
 
 	mux.HandleFunc("GET /v1/changes", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -200,6 +220,17 @@ func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Han
 		// tenants are sorted so that "a,b" and "b,a" share an answer.
 		sorted := slices.Sorted(slices.Values(tenants))
 		key := strings.Join(sorted, ",") + "|" + strconv.FormatInt(after, 10)
+		// An agent woken by the stream passes on the number the stream gave
+		// it. With the number in the key, its answer was read from the
+		// database after that write, never before it; the pods woken by the
+		// same write carry the same number and still share one query.
+		if c := q.Get("change"); c != "" {
+			if _, err := strconv.ParseInt(c, 10, 64); err != nil {
+				http.Error(w, "change: want the number from a line of /v1/stream", http.StatusBadRequest)
+				return
+			}
+			key += "|" + c
+		}
 		changes, err := cache.get(key, func() ([]store.Change, error) {
 			return s.Changes(r.Context(), tenants, after)
 		})
@@ -214,6 +245,41 @@ func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Han
 		writeJSON(w, http.StatusOK, changesResponse{versions, cursor})
 	})
 
+	// Push delivery: a response that stays open and gets one line,
+	// {"change":N}, when it opens, after every write, and every StreamBeat
+	// while nothing is written. N is how many writes the server has made.
+	//
+	// A line says that something changed, not what. The agent then asks the
+	// feed above, as it does on its timer, so which versions a pod gets is
+	// decided in one place (forPod) in both modes, and the feed request is
+	// still the pod's report of its cursor and its health.
+	// shortcut: every write wakes every streaming pod, whatever its tenants
+	// and whether or not it is in the stage; send a line only to the pods a
+	// write concerns if the extra requests show up.
+	mux.HandleFunc("GET /v1/stream", func(w http.ResponseWriter, r *http.Request) {
+		streams.Add(1)
+		defer streams.Add(-1)
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		out := http.NewResponseController(w)
+		beat := time.NewTicker(StreamBeat)
+		defer beat.Stop()
+		for {
+			n, next := s.Changed()
+			if _, err := fmt.Fprintf(w, "{\"change\":%d}\n", n); err != nil {
+				return
+			}
+			if err := out.Flush(); err != nil {
+				return
+			}
+			select {
+			case <-r.Context().Done(): // the agent went away
+				return
+			case <-next:
+			case <-beat.C:
+			}
+		}
+	})
+
 	// Counters in the Prometheus text format. Database queries per poll is
 	// flagpole_db_queries_total divided by flagpole_feed_requests_total,
 	// while nothing else is using the database.
@@ -222,6 +288,8 @@ func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Han
 		fmt.Fprintf(w, "# TYPE flagpole_feed_requests_total counter\nflagpole_feed_requests_total %d\n", cache.requests.Load())
 		fmt.Fprintf(w, "# TYPE flagpole_feed_cache_hits_total counter\nflagpole_feed_cache_hits_total %d\n", cache.hits.Load())
 		fmt.Fprintf(w, "# TYPE flagpole_db_queries_total counter\nflagpole_db_queries_total %d\n", s.Queries())
+		fmt.Fprintf(w, "# TYPE flagpole_streams_open gauge\nflagpole_streams_open %d\n", streams.Load())
+		fmt.Fprintf(w, "# TYPE flagpole_connections_open gauge\nflagpole_connections_open %d\n", conns.Load())
 	})
 
 	mux.HandleFunc("GET /v1/fleet", func(w http.ResponseWriter, r *http.Request) {

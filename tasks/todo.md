@@ -180,7 +180,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 ### Checkpoint G: portal
 - [x] Tests and CI green; the four V1 tables still work.
 
-- [ ] **T23: Push delivery** (M)
+- [x] **T23: Push delivery** (M)
   - A change stream on the server; an agent flag to use it, with fallback to polling.
   - Accept: staged rollout, health gate and snapshot tests pass in both modes; `make kind-smoke` passes in both.
   - Verify: `make test`, `make kind-smoke`.
