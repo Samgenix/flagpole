@@ -10,10 +10,12 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Samgenix/flagpole/internal/api"
 	"github.com/Samgenix/flagpole/internal/control"
+	"github.com/Samgenix/flagpole/internal/exposure"
 	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/snapshot"
 	"github.com/Samgenix/flagpole/internal/store"
@@ -27,6 +29,7 @@ func main() {
 	snapshotEvery := flag.Duration("snapshot-every", time.Minute, "how often to write every tenant's snapshot to object storage")
 	feedCache := flag.Duration("feed-cache", 2*time.Second, "how long an answer to a feed request is reused; 0 asks the database on every poll")
 	gateEvery := flag.Duration("gate-every", 2*time.Second, "how often the health gate looks at the rollouts in progress; 0 turns it off, and rollouts then move only by hand")
+	kafka := flag.String("kafka", "", "comma-separated Kafka brokers to read exposure events from, e.g. 127.0.0.1:9092; empty reads none")
 	newToken := flag.String("new-token", "", "create an API token for this person, print it once and exit")
 	flag.Parse()
 
@@ -69,6 +72,12 @@ func main() {
 	// agents' polls have reported and advances or rolls back by itself.
 	if *gateEvery > 0 {
 		go control.RunGate(context.Background(), s, pods, *gateEvery)
+	}
+
+	// The exposure consumer runs beside the HTTP server as well: it copies
+	// exposure events from Kafka into Postgres, where /v1/exposures counts them.
+	if *kafka != "" {
+		go exposure.Run(context.Background(), s, strings.Split(*kafka, ","), exposure.Topic, exposure.Group)
 	}
 
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}

@@ -26,6 +26,10 @@ type flagsResponse struct {
 	Flags []store.Version `json:"flags"`
 }
 
+type exposuresResponse struct {
+	Exposures []store.ExposureCount `json:"exposures"`
+}
+
 type fleetResponse struct {
 	Pods []fleet.PodReport `json:"pods"`
 }
@@ -197,6 +201,17 @@ func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Han
 			return
 		}
 		writeJSON(w, http.StatusOK, flagsResponse{flags})
+	})
+
+	// How many units have been exposed to each variant of each experiment,
+	// for the status page.
+	mux.HandleFunc("GET /v1/exposures", func(w http.ResponseWriter, r *http.Request) {
+		counts, err := s.ExposureCounts(r.Context())
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, exposuresResponse{counts})
 	})
 
 	return mux

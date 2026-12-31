@@ -70,3 +70,16 @@ CREATE TABLE IF NOT EXISTS rollouts (
 -- At most one rollout in progress per config.
 CREATE UNIQUE INDEX IF NOT EXISTS one_rollout_per_config
     ON rollouts (tenant, key) WHERE state IN ('active', 'paused');
+
+-- Who was shown which variant of an experiment: one row per unit (usually a
+-- user) per experiment. The primary key is what makes a message that Kafka
+-- delivers twice, or a user reported by two pods, count once: the first
+-- event to arrive is kept and later ones are ignored. An analysis tool reads
+-- this table as it is.
+CREATE TABLE IF NOT EXISTS exposures (
+    experiment text NOT NULL,        -- '<tenant>/<key>'
+    unit_id    text NOT NULL,
+    variant    text NOT NULL,
+    exposed_at timestamptz NOT NULL, -- when the service made the assignment
+    PRIMARY KEY (experiment, unit_id)
+);

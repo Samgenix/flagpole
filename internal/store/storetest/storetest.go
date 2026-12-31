@@ -16,6 +16,14 @@ import (
 // namespace inside the database). The schema is dropped when the test ends.
 func Open(t testing.TB) *store.Store {
 	t.Helper()
+	s, _ := OpenURL(t)
+	return s
+}
+
+// OpenURL is Open, and also returns the address of that schema, for a test
+// that wants to look at the tables with its own SQL.
+func OpenURL(t testing.TB) (*store.Store, string) {
+	t.Helper()
 	ctx := context.Background()
 	schema := fmt.Sprintf("test_%d", time.Now().UnixNano())
 
@@ -27,7 +35,8 @@ func Open(t testing.TB) *store.Store {
 		t.Fatal(err)
 	}
 
-	s, err := store.Open(ctx, store.URL()+"?search_path="+schema)
+	url := store.URL() + "?search_path=" + schema
+	s, err := store.Open(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,5 +45,5 @@ func Open(t testing.TB) *store.Store {
 		admin.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
 		admin.Close(ctx)
 	})
-	return s
+	return s, url
 }

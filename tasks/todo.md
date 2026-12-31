@@ -128,7 +128,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./internal/agent/...` against a real Kafka container.
   - Depends on: T13.
 
-- [ ] **T17: Consumer to Postgres and the counts panel** (M)
+- [x] **T17: Consumer to Postgres and the counts panel** (M)
   - A consumer writes exposures to Postgres with a unique key on experiment and unit ID, and commits its Kafka offset only after the write. The status page gains live counts per variant.
   - Accept: delivering the same message twice stores one row. Killing the consumer mid-batch loses no exposures and stores no duplicates. The stored columns match what the spec promises an analysis tool.
   - Verify: `go test ./internal/exposure/...`.

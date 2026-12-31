@@ -7,9 +7,11 @@
 #      the rollout just applied;
 #   4. the Go and the Node demo services give each user the same flag answer
 #      and the same experiment variant;
-#   5. a staged change reaches only the pods in its first stage, and a
+#   5. users assigned to an experiment variant by several pods are each
+#      stored once, and the status page shows the stored counts;
+#   6. a staged change reaches only the pods in its first stage, and a
 #      rollback returns every pod to the value from before;
-#   6. with the server scaled to zero, a new demo pod still starts from the
+#   7. with the server scaled to zero, a new demo pod still starts from the
 #      snapshot and serves the new value.
 # Exits non-zero at the first check that fails.
 set -euo pipefail
@@ -120,14 +122,19 @@ echo "   no container restarted"
 
 echo "3. The status page lists every pod at version $newest"
 curl -fsS "$PAGE" | grep -q "flagpole status" || fail "the status page at $PAGE does not load"
-for pod in $pods; do
+# The Node pods too: step 4 compares their answers with a Go pod's, which
+# only means something once both hold the same version of the flag.
+node_pods=$($K get pods -l app=demo-node -o jsonpath='{.items[*].metadata.name}')
+[ -n "$node_pods" ] || fail "found no Node demo pods; run 'make kind-up' first"
+for pod in $pods $node_pods; do
   want="\"pod\":\"$pod\",\"tenants\":\[\"demo\"\],\"cursor\":$newest,\"last_seen\":\"[^\"]*\",\"stale\":false"
   until curl -fsS "$PAGE/api/fleet" | grep -q "$want"; do
     [ $(($(date +%s) - start)) -lt 45 ] || fail "the status page does not show $pod at version $newest"
     sleep 1
   done
 done
-echo "   $count of $count pods listed at version $newest, none stale"
+nodes=$(wc -w <<<"$node_pods" | tr -d ' ')
+echo "   $((count + nodes)) of $((count + nodes)) pods listed at version $newest, none stale"
 # The flag is the last row of the list (sorted by name, after button_color),
 # so the rollout that follows its name on the line is its own.
 until curl -fsS "$PAGE/api/flags" | grep -Eq "\"key\":\"new_checkout\".*\"rollout\":$rollout[,}]"; do
@@ -144,8 +151,6 @@ ask() {
   $K get --raw "/api/v1/namespaces/flagpole/pods/$1:8000/proxy$2"
 }
 go_pod=${pods%% *}
-node_pods=$($K get pods -l app=demo-node -o jsonpath='{.items[*].metadata.name}')
-[ -n "$node_pods" ] || fail "found no Node demo pods; run 'make kind-up' first"
 # Every pod has the flag once it answers "on" for a user in NG (the rule says
 # so whatever the user's bucket; without the flag the answer is "off"), and
 # the experiment once it names a variant.
@@ -171,11 +176,44 @@ done
 # If every user got the same answer, agreeing would prove nothing.
 [ "$on" -gt 0 ] && [ "$on" -lt "$users" ] || fail "at $rollout%, $on of $users users are on; want some on and some off"
 [ "$blue" -gt 0 ] && [ "$blue" -lt "$users" ] || fail "at 50/50, $blue of $users users are blue; want some blue and some green"
-nodes=$(wc -w <<<"$node_pods" | tr -d ' ')
 echo "   flag new_checkout at $rollout%: 1 Go pod and $nodes Node pods agree on all $users users ($on on, $((users - on)) off)"
 echo "   experiment button_color at 50/50: they agree on all $users users ($blue blue, $((users - blue)) green)"
 
-echo "5. A staged change reaches the first pods only, and a rollback takes it back"
+echo "5. Each user assigned to a variant is stored once"
+# Ten users no earlier run has used. Each is asked for on one Go pod and on
+# every Node pod, so each is reported more than once.
+stamp=$(date +%s)
+asked=0
+for i in $(seq 10); do
+  for pod in $go_pod $node_pods; do
+    [ "$(ask "$pod" "/variant?user=smoke-$stamp-$i")" != "none" ] || fail "$pod assigned no variant to smoke-$stamp-$i"
+    asked=$((asked + 1))
+  done
+done
+# The table is read the way an analysis tool would read it: with SQL.
+sql() {
+  $K exec deploy/postgres -- psql -U flagpole -d flagpole -tAc "$1"
+}
+stored() {
+  sql "SELECT count(*) FROM exposures WHERE experiment = 'demo/button_color' AND unit_id LIKE 'smoke-$stamp-%'"
+}
+start=$(date +%s)
+until [ "$(stored)" = 10 ]; do
+  [ $(($(date +%s) - start)) -lt 30 ] || fail "$(stored) of the 10 users are stored 30s after $asked assignments"
+  sleep 1
+done
+sleep 3 # time for a repeat to be stored, if one could be
+[ "$(stored)" = 10 ] || fail "$(stored) rows for 10 users: a repeat was stored"
+echo "   $asked assignments of 10 new users on $((nodes + 1)) pods: 10 rows stored"
+# The status page shows the same numbers as the table holds.
+want=$(sql "SELECT count(*) FROM exposures")
+shown() {
+  curl -fsS "$PAGE/api/exposures" | grep -o '"units":[0-9]*' | cut -d: -f2 | paste -sd+ - | bc
+}
+[ "$(shown)" = "$want" ] || fail "the status page counts $(shown) users, the table holds $want"
+echo "   the status page counts $want users over all variants, as the table does"
+
+echo "6. A staged change reaches the first pods only, and a rollback takes it back"
 staged="$greeting-staged"
 printf 'schema:\n  type: string\nvalue: %s\n' "$staged" >"$dir/demo/greeting.yaml"
 reply=$(FLAGPOLE_TOKEN=$token go run ./cmd/flagpole apply -server "$SERVER" "$dir") || fail "the staged apply was refused"
@@ -215,7 +253,7 @@ until [ "$(serving "$greeting")" = "$total" ]; do
 done
 echo "   after the rollback all $total pods serve $greeting again, within $(($(date +%s) - start))s"
 
-echo "6. A new pod starts while the server is down"
+echo "7. A new pod starts while the server is down"
 # The snapshot is read the way an agent reads it: a plain GET, here through
 # the API server's proxy to the MinIO pod. grep -a: the file is gzip, read as text after gunzip.
 minio=$($K get pods -l app=minio -o jsonpath='{.items[0].metadata.name}')

@@ -17,7 +17,9 @@ spec:
           image: flagpole-server:dev
           # A snapshot every 10 seconds, so the demo and the smoke test do not
           # wait a minute for one; the default is one minute.
-          args: ["-addr", "0.0.0.0:8080", "-snapshot-every", "10s"]
+          # -kafka: also run the consumer that copies exposure events from
+          # Kafka into Postgres. If Kafka is down it keeps trying.
+          args: ["-addr", "0.0.0.0:8080", "-snapshot-every", "10s", "-kafka", "kafka:9092"]
           env:
             - name: DATABASE_URL
               value: postgres://flagpole:flagpole-dev@postgres:5432/flagpole

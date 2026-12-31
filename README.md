@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) and assign users to experiment variants inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. The status page also lists every flag and experiment with its current state. A change to a config that already has a version goes out in stages: the server hashes each pod's name into a bucket and answers each poll with the version that pod should hold, so 1%, then 10%, 50% and 100% of the pods get it, and an owner can advance, pause or roll back the rollout with one command. Rolling back, to the version before or to any earlier one, writes a new version that copies it. Each agent probes its service's health endpoint and reports the answer with its poll. A health gate in the server advances a rollout while the pods in its stage report healthy and rolls it back by itself when they do not, and the status page shows each rollout's stage and outcome. When a client assigns a user to an experiment variant for the first time, it reports an exposure event to the agent in its pod, in the background, and the agent publishes it to Kafka; a stopped Kafka slows nothing, and the agent drops and counts what its buffer cannot hold. Storing the events and showing counts is not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) and assign users to experiment variants inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. The status page also lists every flag and experiment with its current state. A change to a config that already has a version goes out in stages: the server hashes each pod's name into a bucket and answers each poll with the version that pod should hold, so 1%, then 10%, 50% and 100% of the pods get it, and an owner can advance, pause or roll back the rollout with one command. Rolling back, to the version before or to any earlier one, writes a new version that copies it. Each agent probes its service's health endpoint and reports the answer with its poll. A health gate in the server advances a rollout while the pods in its stage report healthy and rolls it back by itself when they do not, and the status page shows each rollout's stage and outcome. When a client assigns a user to an experiment variant for the first time, it reports an exposure event to the agent in its pod, in the background, and the agent publishes it to Kafka; a stopped Kafka slows nothing, and the agent drops and counts what its buffer cannot hold. A consumer in the server reads the topic and stores each (experiment, user) pair once in Postgres, committing its Kafka offset only after the write, so a message delivered twice or a restart in the middle changes no count; the status page shows the users counted per variant. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -209,7 +209,19 @@ docker compose exec -e KAFKA_HEAP_OPTS=-Xmx64m kafka /opt/kafka/bin/kafka-consol
   --bootstrap-server localhost:9092 --topic flagpole.exposures --from-beginning --timeout-ms 8000
 ```
 
-The Node demo takes `--agent` and does the same. A client remembers which users it has reported, so a user is reported once per process; after a restart, or from a second pod, the same user is reported again, and Kafka itself may deliver a message twice. Removing those repeats is the consumer's job, which is the next task.
+The Node demo takes `--agent` and does the same. A client remembers which users it has reported, so a user is reported once per process; after a restart, or from a second pod, the same user is reported again, and Kafka itself may deliver a message twice. Removing those repeats is the consumer's job.
+
+Start the server with `-kafka` and it also runs that consumer. It reads the topic in batches of up to 500 and stores each batch in the table `exposures`, whose primary key is the experiment and the unit ID: a pair that is already there is left alone. Only then does it tell Kafka how far it has read. If it stops between the two steps, it reads that batch again after a restart, and storing it again changes nothing.
+
+```bash
+go run ./cmd/server -kafka 127.0.0.1:9092    # instead of `make run`
+curl 127.0.0.1:8080/v1/exposures             # users per variant: user-1 and user-2 from above, each once
+curl '127.0.0.1:8000/variant?user=user-3'
+curl 127.0.0.1:8080/v1/exposures             # one more, a moment later
+docker compose exec postgres psql -U flagpole -c 'SELECT experiment, variant, unit_id, exposed_at FROM exposures'
+```
+
+The last command is how an analysis tool would read the result: one row per user and experiment, with the variant and the time of the first event that arrived. The status page has an Exposures table with the same counts.
 
 ### On a local Kubernetes cluster
 
@@ -217,7 +229,7 @@ This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a on
 
 ```bash
 make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
-make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag and an experiment, apply a change in stages and roll it back, then start a new pod with the server scaled to zero
+make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag and an experiment, check that ten new users assigned by several pods are stored once each, apply a change in stages and roll it back, then start a new pod with the server scaled to zero
 make kind-smoke-badconfig   # the health gate: a healthy staged change finishes by itself, then an empty greeting stops at the first stage and is rolled back; about three minutes
 make kind-down    # delete the cluster
 ```
