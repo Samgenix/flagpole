@@ -114,7 +114,7 @@ func TestRunDeliversAChangeWithinOnePoll(t *testing.T) {
 	r.eventually(t, 2*testInterval, "second version in the file", func() bool {
 		return value(t, file, "checkout", "timeout_ms") == "200"
 	})
-	if c, err := Cursor(ctx, file); err != nil || c != last.Seq {
+	if c, err := (SQLite{file}).Cursor(ctx); err != nil || c != last.Seq {
 		t.Fatalf("stored cursor = %d, %v; want %d", c, err, last.Seq)
 	}
 }

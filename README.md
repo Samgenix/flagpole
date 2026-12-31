@@ -212,6 +212,33 @@ Script: [`bench/propagation.go`](bench/propagation.go) (`go run ./bench propagat
 - The portal was scaled to zero for this run to leave its memory to the fleet, and the pull medians are 0.4 to 0.5 s lower than in the V1 table above; the fleet list being read ten times as often accounts for at most 0.1 s of that.
 - Pull is still the default. `make bench` now runs this as a fourth step; here it was run by hand, alone, on a cluster made by the same `make kind-up`.
 
+### SQLite against a second local store
+
+The agent's storage code now has a second store behind it: [Pebble](https://github.com/cockroachdb/pebble), a key-value store written in Go of the same kind as RocksDB, started with `-store pebble`. It was added to be measured, not deployed. Each cell is the median, with the fastest and the slowest in brackets; the store holds 10,000 configs.
+
+| Store | Apply 1 version | Apply 100 versions | Load 10,000 versions into a new store | Batches timed |
+|---|---:|---:|---:|---|
+| sqlite | 0.07 ms (0.06 to 0.11) | 1.66 ms (1.58 to 5.56) | 102.67 ms (101.22 to 108.08) | 200, 50, 10 |
+| sqlite, full fsync | 3.26 ms (2.58 to 6.15) | 4.99 ms (3.51 to 11.04) | 107.68 ms (104.75 to 112.94) | 200, 50, 10 |
+| pebble | 3.96 ms (1.91 to 6.21) | 3.97 ms (2.85 to 11.92) | 17.10 ms (15.53 to 26.37) | 200, 50, 10 |
+
+| Store | Read one config, store open | Open the store and read one config | Size after the load | Size after all writes | A second process can read while the agent writes |
+|---|---:|---:|---:|---:|---|
+| sqlite | 8.0 µs (7.3 to 47.2) | 0.43 ms (0.39 to 0.68) | 1,716 KB | 1,716 KB | yes; it sees a write 11 µs (7 to 78) later |
+| sqlite, full fsync | 14.6 µs (8.5 to 155.2) | 0.45 ms (0.39 to 0.66) | 1,716 KB | 1,716 KB | yes; it sees a write 12 µs (0 to 240) later |
+| pebble | 3.4 µs (0.8 to 82.0) | 20.52 ms (18.95 to 43.30) | 1,552 KB | 918 KB | no: opening it failed with "resource temporarily unavailable" |
+
+Script: [`bench/stores.go`](bench/stores.go) (`go run ./bench stores`, about 15 seconds, needs nothing running). Data: [`stores.json`](bench/results/stores.json). `make bench` runs it as a fifth step; here it was run by itself.
+
+- **Pebble cannot be the store here, whatever its speed.** flagpole's services read the store from their own process while the agent writes it. SQLite allows that: a second process saw each write a median of 11 µs after it was made. Pebble locks its directory for one process, and the reader was refused even when it asked for read-only access. `TestASecondProcessCannotOpenPebbleWhileTheAgentHasIt` checks the same thing on every test run. To use Pebble, services would have to ask the agent for their configs over the network inside the pod, and then a service that starts while its agent is down has nothing to read; today it has the file.
+- **Where Pebble is faster, it does not matter here.** It read one config in 3.4 µs against 8.0 µs, and loaded 10,000 configs into a new store in 17 ms against 103 ms. But a service never reads the store on a request (the client library keeps the configs in memory), and an agent writes a handful of versions per poll and one large batch in its life, when the pod starts.
+- **Where Pebble is slower:** opening the store and reading one config took 20.5 ms against 0.43 ms.
+- **Single writes are a tie once both stores sync the same way.** The row "sqlite" is the store as the agent opens it: 0.07 ms per version. Pebble took 3.96 ms. Most of that gap is this laptop, not the stores: on macOS Pebble's sync asks the disk to flush and SQLite's default sync does not. With SQLite told to do the same (`PRAGMA fullfsync`, the row "sqlite, full fsync") it took 3.26 ms. On Linux, where the pods run, this difference between the two is not expected, and was not measured.
+- Cold reads here are cold for the process only: the operating system still had the files in memory. Pebble's size after the load is mostly its write-ahead log, which it had not yet turned into a table file; SQLite's size did not change because the later writes changed existing configs.
+- There is no chart: the times span three orders of magnitude and the bar charts in this repository have a linear axis.
+
+SQLite stays the default and the only store the clients and the Kubernetes manifests use. The choice and the options are decisions 48 and 49 in [DECISIONS.md](DECISIONS.md).
+
 ### Database queries per poll
 
 ![Database queries per poll with and without the feed cache, for 10, 50 and 200 simulated agents](bench/results/queries-steady.svg)
@@ -262,6 +289,7 @@ Script: [`bench/startup.go`](bench/startup.go) (`go run ./bench startup`). Data:
 - *A killed agent does not recover from the snapshot.* The specification says it does. The failure test shows it recovers from its own file, which survives in the pod; the snapshot is only used by a pod that has no file yet. [Decision 39](DECISIONS.md) has the details.
 - *"Within seconds" means about ten, unless push is turned on.* With the default, pull, a change reaches the last pod after roughly one poll interval: medians of 9.4 to 11.0 seconds, slowest 12.8 seconds in the run reported above, and one unexplained 39-second change in the run before it. With `-stream` the median was 0.03 to 0.19 seconds.
 - *Push is not faster in every case.* At 25 pods, on a node that was overloaded, the slowest push change took 24.95 seconds against 12.18 for pull. Push makes every pod ask the server in the same instant, so a slow moment on the server reaches the whole fleet.
+- *A RocksDB-style store is not simply "faster".* [Decision 5](DECISIONS.md) said RocksDB would read faster and be harder to run. Pebble, the pure-Go store of that kind, did read one key faster (3.4 µs against 8.0 µs), was about as fast for a single synced write, and took 20.5 ms to open against 0.43 ms. What rules it out is not speed: a second process cannot open it, and that is how every service reads its configs.
 - *Push does not make the server do less.* [Decision 4](DECISIONS.md) expected idle polls to be the waste that push removes. A streaming agent here keeps polling, so push adds a connection per pod and requests per change, and removes nothing.
 
 **What the failure tests do not cover.**
@@ -282,6 +310,7 @@ Script: [`bench/startup.go`](bench/startup.go) (`go run ./bench startup`). Data:
 - An emergency override skips the stages and the health gate, so a wrong value reaches every pod within one poll. Nothing but the "overridden" mark reminds anyone to make the same change in Git.
 - The portal has no accounts of its own: signing in is pasting a token, and anyone with a valid token can read the whole audit log. The page was checked by hand with a keyboard and through its HTTP routes; there is no automated browser test.
 - There is no screen recording of the portal yet, only the two still images.
+- `-store pebble` exists for the store benchmark. No client library can read a Pebble store, the manifests in `k8s/` do not use it, and it has only been run by the tests and the benchmark.
 
 The specification lists what is left for a second version: [version.md](version.md#out-of-scope--v2).
 

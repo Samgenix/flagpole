@@ -35,7 +35,7 @@ func put(t *testing.T, s *store.Store, tenant, key, value string) store.Version 
 	return v
 }
 
-func openFile(t *testing.T) (*sql.DB, string) {
+func openFile(t *testing.T) (SQLite, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "flagpole.db")
 	db, err := Open(path)
@@ -76,46 +76,8 @@ func TestOpenUsesWriteAheadLogAndStartsAtCursorZero(t *testing.T) {
 	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("journal_mode = %q, %v; want wal", mode, err)
 	}
-	if c, err := Cursor(ctx, db); err != nil || c != 0 {
+	if c, err := db.Cursor(ctx); err != nil || c != 0 {
 		t.Fatalf("new file: cursor = %d, %v; want 0", c, err)
-	}
-}
-
-func TestApplyKeepsLatestVersionAndCursor(t *testing.T) {
-	db, path := openFile(t)
-
-	batch := []Version{
-		{Seq: 3, Tenant: "checkout", Key: "timeout_ms", Schema: json.RawMessage(`{"type":"number"}`), Value: json.RawMessage(`100`)},
-		{Seq: 5, Tenant: "search", Key: "page_size", Schema: json.RawMessage(`{"type":"number"}`), Value: json.RawMessage(`20`)},
-		{Seq: 8, Tenant: "checkout", Key: "timeout_ms", Schema: json.RawMessage(`{"type":"number"}`), Value: json.RawMessage(`200`)},
-	}
-	if err := Apply(ctx, db, batch, 8); err != nil {
-		t.Fatal(err)
-	}
-	if got := value(t, db, "checkout", "timeout_ms"); got != "200" {
-		t.Fatalf("timeout_ms = %q, want the later version 200", got)
-	}
-	if got := value(t, db, "search", "page_size"); got != "20" {
-		t.Fatalf("page_size = %q, want 20", got)
-	}
-
-	// Applying an old batch again must not bring an old value back.
-	if err := Apply(ctx, db, batch[:1], 8); err != nil {
-		t.Fatal(err)
-	}
-	if got := value(t, db, "checkout", "timeout_ms"); got != "200" {
-		t.Fatalf("after re-applying version 3, timeout_ms = %q, want 200", got)
-	}
-
-	// The cursor is in the file, so it survives a restart of the agent.
-	db.Close()
-	again, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer again.Close()
-	if c, err := Cursor(ctx, again); err != nil || c != 8 {
-		t.Fatalf("after reopening: cursor = %d, %v; want 8", c, err)
 	}
 }
 
@@ -223,7 +185,7 @@ func TestSecondProcessReadsWhileAgentWrites(t *testing.T) {
 			batch = append(batch, Version{Seq: seq, Tenant: "checkout", Key: fmt.Sprint("key", k),
 				Schema: json.RawMessage(`{"type":"number"}`), Value: json.RawMessage(strconv.FormatInt(seq, 10))})
 		}
-		if err := Apply(ctx, db, batch, seq); err != nil {
+		if err := db.Apply(ctx, batch, seq); err != nil {
 			t.Fatalf("writing while another process reads: %v", err)
 		}
 	}

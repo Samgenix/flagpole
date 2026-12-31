@@ -1,5 +1,6 @@
 // Package agent is the sidecar: it copies config versions from the server's
-// change feed into a SQLite file that the service container reads. It polls
+// change feed into a local store, by default a SQLite file that the service
+// container reads. It polls
 // the feed; in push mode the server's stream also tells it when to.
 package agent
 
@@ -7,7 +8,6 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,7 +110,7 @@ type Agent struct {
 	// Kafka publishes the exposure events the service sends to
 	// /v1/exposures, from NewProducer. nil drops them all.
 	Kafka    *kgo.Client
-	DB       *sql.DB       // from Open
+	DB       Store         // from Open (SQLite, the default) or OpenPebble
 	Interval time.Duration // PollInterval in production; tests use a shorter one
 	// Stream is push delivery: the agent also keeps the server's stream open
 	// and syncs as soon as a line says something changed. It still polls
@@ -155,7 +155,7 @@ func (a *Agent) Handler() http.Handler {
 		io.WriteString(w, "ok\n")
 	})
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
-		cursor, err := Cursor(r.Context(), a.DB)
+		cursor, err := a.DB.Cursor(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -322,7 +322,7 @@ func (a *Agent) stream(ctx context.Context, wake chan<- struct{}) error {
 // after it, and store the answer together with the new cursor. It returns how
 // many versions it stored.
 func (a *Agent) sync(ctx context.Context) (int, error) {
-	cursor, err := Cursor(ctx, a.DB)
+	cursor, err := a.DB.Cursor(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -337,7 +337,7 @@ func (a *Agent) sync(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return len(versions), Apply(ctx, a.DB, versions, next)
+	return len(versions), a.DB.Apply(ctx, versions, next)
 }
 
 // probe asks the service's health endpoint once. Healthy means it answered
@@ -364,7 +364,7 @@ func (a *Agent) probe(ctx context.Context) bool {
 // filled from the snapshots. It returns an error when the file is still
 // empty afterwards, and otherwise which of the two it was.
 func (a *Agent) preload(ctx context.Context) (from string, err error) {
-	cursor, err := Cursor(ctx, a.DB)
+	cursor, err := a.DB.Cursor(ctx)
 	if err != nil || cursor > 0 {
 		return "local file", err
 	}
@@ -385,7 +385,7 @@ func (a *Agent) preload(ctx context.Context) (from string, err error) {
 		// cursor misses nothing; versions fetched twice are skipped by Apply.
 		oldest = min(oldest, snap.Cursor)
 	}
-	return "snapshot", Apply(ctx, a.DB, versions, oldest)
+	return "snapshot", a.DB.Apply(ctx, versions, oldest)
 }
 
 // fetchSnapshot downloads and unpacks one tenant's snapshot: a plain GET, no

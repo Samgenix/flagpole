@@ -1,12 +1,13 @@
 // Command bench measures what the README reports: how long a change takes to
-// reach every pod, how many database queries a poll costs, and how long a pod
-// takes to start. Each measurement writes its raw results as JSON to
+// reach every pod, how many database queries a poll costs, how long a pod
+// takes to start, and how the agent's two local stores compare. Each measurement writes its raw results as JSON to
 // bench/results, and "plot" draws a chart beside each file.
 //
 //	go run ./bench propagation   (needs the kind cluster from scripts/bench.sh;
 //	                              with -modes pull,push -costs it measures push against pull)
 //	go run ./bench queries       (needs `make up`)
 //	go run ./bench startup       (needs the kind cluster from scripts/bench.sh)
+//	go run ./bench stores        (needs nothing: SQLite against Pebble on local disk)
 //	go run ./bench plot
 //
 // `make bench` runs all of them.
@@ -31,7 +32,7 @@ const results = "bench/results"
 func main() {
 	log.SetFlags(log.Ltime)
 	if len(os.Args) < 2 {
-		log.Fatal("usage: go run ./bench propagation|queries|startup|plot")
+		log.Fatal("usage: go run ./bench propagation|queries|startup|stores|plot")
 	}
 	args := os.Args[2:]
 	switch os.Args[1] {
@@ -41,6 +42,8 @@ func main() {
 		queries(args)
 	case "startup":
 		startup(args)
+	case "stores":
+		stores(args)
 	case "plot":
 		plot()
 	default:

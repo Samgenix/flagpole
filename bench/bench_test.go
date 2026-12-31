@@ -16,3 +16,11 @@ func TestStatsUsesNearestRank(t *testing.T) {
 		t.Fatal("stats of nothing should be zero")
 	}
 }
+
+func TestCommaGroupsThousands(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1,000", 1716224: "1,716,224"} {
+		if got := comma(n); got != want {
+			t.Errorf("comma(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

@@ -295,6 +295,38 @@ func summary() {
 		}
 	}
 
+	var st StoresResult
+	if load("stores.json", &st) {
+		fmt.Fprintf(&b, "\n### Local stores ([stores.json](stores.json), %s)\n\n", st.Meta.Date[:10])
+		fmt.Fprintf(&b, "Each cell is the median, with the fastest and the slowest in brackets. The store holds %s configs.\n\n", comma(st.Configs))
+		b.WriteString("| Store | Apply 1 version | Apply 100 versions | Load 10,000 versions into a new store | Batches timed |\n|---|---:|---:|---:|---|\n")
+		spread := func(s Stats, unit string, places int) string {
+			return fmt.Sprintf("%.*f %s (%.*f to %.*f)", places, s.P50, unit, places, s.Min, places, s.Max)
+		}
+		for _, r := range st.Stores {
+			fmt.Fprintf(&b, "| %s |", r.Store)
+			var n []string
+			for _, a := range r.Apply {
+				fmt.Fprintf(&b, " %s |", spread(a.Stats, "ms", 2))
+				n = append(n, fmt.Sprint(a.Stats.N))
+			}
+			fmt.Fprintf(&b, " %s |\n", strings.Join(n, ", "))
+		}
+		b.WriteString("\n| Store | Read one config, store open | Open the store and read one config | Size after the load | Size after all writes | A second process can read while the agent writes |\n|---|---:|---:|---:|---:|---|\n")
+		for _, r := range st.Stores {
+			second := "no: opening it failed with \"" + r.CrossProcess.Error + "\""
+			if r.CrossProcess.Works {
+				second = fmt.Sprintf("yes; it sees a write %s later", spread(*r.CrossProcess.LagStats, "µs", 0))
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %s KB | %s KB | %s |\n", r.Store, spread(r.WarmReadStats, "µs", 1), spread(r.ColdReadStats, "ms", 2),
+				comma(int(r.BytesAfterLoad/1000)), comma(int(r.BytesAtEnd/1000)), second)
+		}
+		for _, r := range st.Stores {
+			fmt.Fprintf(&b, "\n- **%s**: %s.", r.Store, r.Note)
+		}
+		b.WriteString("\n")
+	}
+
 	m := p.Meta
 	if m.Date == "" {
 		m = q.Meta
@@ -304,6 +336,15 @@ func summary() {
 		log.Fatal(err)
 	}
 	log.Printf("wrote %s/summary.md", results)
+}
+
+// comma writes 12345 as 12,345.
+func comma(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 func trim3(v float64) string {

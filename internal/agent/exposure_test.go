@@ -33,7 +33,7 @@ func exposureAgent(t *testing.T, brokers []string, buffer int) (a *Agent, url, p
 	db, path := openFile(t)
 	experiment := Version{Seq: 1, Tenant: "demo", Key: "button_color", Schema: json.RawMessage(`{"type":"experiment"}`),
 		Value: json.RawMessage(`{"variants":[{"name":"blue","weight":50},{"name":"green","weight":50}]}`)}
-	if err := Apply(ctx, db, []Version{experiment}, 1); err != nil {
+	if err := db.Apply(ctx, []Version{experiment}, 1); err != nil {
 		t.Fatal(err)
 	}
 	topic = fmt.Sprintf("test-exposures-%d", time.Now().UnixNano())

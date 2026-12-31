@@ -192,7 +192,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `make bench`.
   - Depends on: T23.
 
-- [ ] **T25: Second local store, measured** (M)
+- [x] **T25: Second local store, measured** (M)
   - A second store behind the agent's storage code; a benchmark of writes, reads and reading from a second process.
   - Accept: JSON in `bench/results/`; README states the result, including a negative one.
   - Verify: `make test`, the benchmark command.
@@ -200,4 +200,5 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 
 ### Checkpoint H: V2 complete
 - [ ] All V2 acceptance criteria in `version-2.md` are met.
+  - Open after T25: `make kind-smoke` and `make kind-smoke-push` last passed before T25 changed the agent's storage code, and could not be run again on 2026-12-31 because Docker could not reach Docker Hub to build the images. Everything else was checked.
 - [ ] Samuel has read decisions 15 onward and confirmed or changed each.

@@ -232,7 +232,7 @@ func (f *fixture) startAgents(n int, interval time.Duration, healthy func(pod, v
 		a := &agent.Agent{Server: f.url, Pod: name, Tenants: []string{"checkout"}, DB: db, Interval: interval, Stream: streamAgents}
 		if healthy != nil {
 			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if value, _ := fileValue(f.t, db); !healthy(name, value) {
+				if value, _ := fileValue(f.t, db.DB); !healthy(name, value) {
 					http.Error(w, "cannot work with this config", http.StatusInternalServerError)
 				}
 			}))
@@ -245,7 +245,7 @@ func (f *fixture) startAgents(n int, interval time.Duration, healthy func(pod, v
 		runCtx, cancel := context.WithCancel(ctx)
 		go func() { a.Run(runCtx); close(done) }()
 		f.t.Cleanup(func() { cancel(); <-done; db.Close() })
-		files[name] = db
+		files[name] = db.DB
 	}
 	return files
 }

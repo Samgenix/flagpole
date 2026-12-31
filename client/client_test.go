@@ -19,7 +19,7 @@ func write(t *testing.T, path string, seq int64, key, value string) {
 	}
 	defer db.Close()
 	v := agent.Version{Seq: seq, Tenant: "checkout", Key: key, Schema: json.RawMessage(`{}`), Value: json.RawMessage(value)}
-	if err := agent.Apply(context.Background(), db, []agent.Version{v}, seq); err != nil {
+	if err := db.Apply(context.Background(), []agent.Version{v}, seq); err != nil {
 		t.Fatal(err)
 	}
 }

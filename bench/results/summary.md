@@ -76,4 +76,24 @@ A new agent without a snapshot is sent 100 versions by the feed; the snapshot ho
 | down | yes | 5 | 1.99 s | 2.95 s | 3.32 s | 8.0 ms | 21.1 ms | 96.6 ms | snapshot |
 | down | no | 1 | not Ready after 60 s | | | | | | nowhere |
 
+### Local stores ([stores.json](stores.json), 2026-12-31)
+
+Each cell is the median, with the fastest and the slowest in brackets. The store holds 10,000 configs.
+
+| Store | Apply 1 version | Apply 100 versions | Load 10,000 versions into a new store | Batches timed |
+|---|---:|---:|---:|---|
+| sqlite | 0.07 ms (0.06 to 0.11) | 1.66 ms (1.58 to 5.56) | 102.67 ms (101.22 to 108.08) | 200, 50, 10 |
+| sqlite, full fsync | 3.26 ms (2.58 to 6.15) | 4.99 ms (3.51 to 11.04) | 107.68 ms (104.75 to 112.94) | 200, 50, 10 |
+| pebble | 3.96 ms (1.91 to 6.21) | 3.97 ms (2.85 to 11.92) | 17.10 ms (15.53 to 26.37) | 200, 50, 10 |
+
+| Store | Read one config, store open | Open the store and read one config | Size after the load | Size after all writes | A second process can read while the agent writes |
+|---|---:|---:|---:|---:|---|
+| sqlite | 8.0 µs (7.3 to 47.2) | 0.43 ms (0.39 to 0.68) | 1,716 KB | 1,716 KB | yes; it sees a write 11 µs (7 to 78) later |
+| sqlite, full fsync | 14.6 µs (8.5 to 155.2) | 0.45 ms (0.39 to 0.66) | 1,716 KB | 1,716 KB | yes; it sees a write 12 µs (0 to 240) later |
+| pebble | 3.4 µs (0.8 to 82.0) | 20.52 ms (18.95 to 43.30) | 1,552 KB | 918 KB | no: opening it failed with "resource temporarily unavailable" |
+
+- **sqlite**: the default: write-ahead log, SQLite's default sync.
+- **sqlite, full fsync**: SQLite with PRAGMA fullfsync=1, to match what Pebble's sync does on macOS.
+- **pebble**: Pebble v2, default options, every batch committed with Sync.
+
 Machine: Apple M5, 10 cores, 16 GB memory, darwin/arm64. Docker 29.7.2, 10 CPUs, 7.75 GB of memory for all containers. kind v0.33.0 go1.27.0 darwin/arm64.

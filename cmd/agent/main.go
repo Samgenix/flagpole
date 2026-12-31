@@ -1,5 +1,6 @@
 // Command agent is the flagpole sidecar: it polls the server's change feed
-// and writes configs to a SQLite file shared with the service container. A
+// and writes configs to a SQLite file shared with the service container (or,
+// with -store pebble, to a store only the agent can read; see decision 48). A
 // new pod fills the file from a snapshot first, so it can start while the
 // server is down.
 package main
@@ -27,6 +28,7 @@ func main() {
 	tenants := flag.String("tenants", "", "comma-separated tenants to sync (required)")
 	snapshots := flag.String("snapshots", "", "URL of the folder of snapshot files, e.g. http://127.0.0.1:9000/flagpole; empty loads none")
 	db := flag.String("db", "flagpole.db", "path of the SQLite file to write")
+	storeName := flag.String("store", "sqlite", "local store: sqlite, or pebble. pebble exists to be measured against sqlite: -db is then a directory, and the client libraries cannot read it")
 	health := flag.String("health", "", "URL of the service container's health endpoint, e.g. http://127.0.0.1:8000/healthz; probed before each poll and reported to the server; empty probes nothing")
 	kafka := flag.String("kafka", "", "comma-separated Kafka brokers to publish exposure events to, e.g. 127.0.0.1:9092; empty drops them")
 	stream := flag.Bool("stream", false, "push delivery: also keep the server's change stream open and sync as soon as it says something changed; the agent still polls, and polling alone delivers whenever the stream is down")
@@ -39,7 +41,16 @@ func main() {
 		log.Fatal("-tenants is required")
 	}
 
-	conn, err := agent.Open(*db)
+	var conn agent.Store
+	var err error
+	switch *storeName {
+	case "sqlite":
+		conn, err = agent.Open(*db)
+	case "pebble":
+		conn, err = agent.OpenPebble(*db)
+	default:
+		log.Fatalf("-store %q: want sqlite or pebble", *storeName)
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
