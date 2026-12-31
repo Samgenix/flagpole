@@ -122,3 +122,30 @@ One entry per design choice: the options, the choice, why, the tradeoff, and how
 - **Why:** the spec asks for typed configs and a clear error. That takes under 100 lines and no dependency.
 - **Tradeoff:** no nesting, ranges or allowed-value lists. A config that needs those cannot be fully checked in V1.
 - **Interview answer:** "I built the validation the spec needed and stopped. JSON Schema is the upgrade path if configs become nested."
+
+## 14. A failed poll is retried at the normal rate, with no backoff
+
+- **Status:** decided by Samuel, 2026-12-31, while writing the poll loop.
+- **Options:** wait longer after each failure (backoff), or keep polling at the usual interval.
+- **Choice:** keep the usual interval. A failed sync is logged and tried again at the next tick.
+- **Why:** the retry rate is already the normal poll rate, so an outage adds no load. Longer waits would only delay recovery after the server returns.
+- **Tradeoff:** if the server is failing because it is overloaded, the fleet does not ease off. Jitter spreads the load but does not reduce it.
+- **Interview answer:** "Backoff protects a server from retry storms. My retries are no more frequent than normal traffic, so backoff would cost recovery time and buy nothing."
+
+## 15. Each wait is the interval moved by up to 10% either way
+
+- **Status:** proposed (chosen while building T3; Samuel to confirm).
+- **Options:** no jitter, a small symmetric jitter, or a fully random wait between zero and the interval.
+- **Choice:** a wait is 90% to 110% of the interval.
+- **Why:** the pods of a deployment start together. Without jitter every agent would hit the server in the same instant on every tick. A small spread breaks that up and keeps the delay close to 10 seconds.
+- **Tradeoff:** 10% is a judgement, not a measured value. Agents that start together drift apart over several ticks, not at once.
+- **Interview answer:** "Jitter stops a fleet from polling in step. I kept it small so the delivery delay stays predictable."
+
+## 16. The local file holds only the latest value of each config, and the agent stays ready during an outage
+
+- **Status:** proposed (chosen while building T3; Samuel to confirm).
+- **Options:** keep history locally or only the latest value; report not-ready when the server is unreachable or stay ready.
+- **Choice:** one row per config with its latest value, plus one row for the cursor. Once the first sync succeeds the agent reports ready for good.
+- **Why:** a service only ever asks "what is the value now"; history lives in PostgreSQL. If readiness dropped during a server outage, Kubernetes would take healthy pods out of service for a problem they can ride out on their last known values.
+- **Tradeoff:** a pod can serve stale values for as long as the server is down, and nothing local shows how a value changed over time.
+- **Interview answer:** "The data plane must not depend on the control plane being up. Stale config is better than no service."
