@@ -9,10 +9,23 @@ import (
 func TestValidate(t *testing.T) {
 	object := `{"type":"json","fields":{"retries":"number","region":"string"}}`
 	flag := `{"type":"flag"}`
+	experiment := `{"type":"experiment"}`
 	tests := []struct {
 		schema, value string
 		wantErr       string // empty means valid; otherwise the error must contain it
 	}{
+		{experiment, `{"variants":[{"name":"control","weight":50},{"name":"treatment","weight":50}]}`, ""},
+		{experiment, `{"variants":[{"name":"a","weight":33.3},{"name":"b","weight":33.3},{"name":"c","weight":33.4}]}`, ""},
+		{experiment, `{"variants":[{"name":"only","weight":100}]}`, ""},
+		{experiment, `{"variants":[{"name":"control","weight":50},{"name":"treatment","weight":40}]}`, "add up to 90"},
+		{experiment, `{"variants":[{"name":"control","weight":50},{"name":"control","weight":50}]}`, "twice"},
+		{experiment, `{"variants":[{"name":"control","weight":100},{"name":"treatment","weight":-20}]}`, "variants[1].weight"},
+		{experiment, `{"variants":[{"name":"control","weight":50},{"name":"treatment"}]}`, "variants[1].weight"},
+		{experiment, `{"variants":[{"name":"Big Button","weight":100}]}`, "variants[0].name"},
+		{experiment, `{"variants":[]}`, "variants"},
+		{experiment, `{}`, "variants"},
+		{experiment, `{"variants":[{"name":"control","weight":100}],"rollout":10}`, "rollout"},
+		{experiment, `"control"`, "value"},
 		{flag, `{"rollout":10}`, ""},
 		{flag, `{"rollout":0.5,"rules":[{"attribute":"country","in":["NG","GH"],"on":true}]}`, ""},
 		{flag, `{"rollout":101}`, "rollout"},

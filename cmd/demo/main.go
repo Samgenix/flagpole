@@ -1,6 +1,6 @@
 // Command demo is a small service that shows configs in use: it answers /
-// with a greeting and /flag with a flag's state for one user, both read
-// through the flagpole client.
+// with a greeting, /flag with a flag's state for one user and /variant with
+// the user's variant of an experiment, all read through the flagpole client.
 package main
 
 import (
@@ -15,12 +15,14 @@ import (
 	"github.com/Samgenix/flagpole/client"
 )
 
-// What this service reads, all from the tenant "demo": a string config and a flag.
+// What this service reads, all from the tenant "demo": a string config, a
+// flag and an experiment.
 const (
 	tenant          = "demo"
 	greetingKey     = "greeting"
 	defaultGreeting = "hello"
 	flagKey         = "new_checkout"
+	experimentKey   = "button_color"
 )
 
 func handler(c *client.Client) http.Handler {
@@ -39,6 +41,11 @@ func handler(c *client.Client) http.Handler {
 		} else {
 			fmt.Fprintln(w, "off")
 		}
+	})
+	// GET /variant?user=ada answers with the user's variant of the experiment,
+	// or "none" when there is no experiment.
+	mux.HandleFunc("GET /variant", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, c.Variant(tenant, experimentKey, r.URL.Query().Get("user"), "none"))
 	})
 	return mux
 }

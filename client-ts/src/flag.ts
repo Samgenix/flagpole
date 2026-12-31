@@ -46,3 +46,29 @@ export function flagOn(flag: Flag, key: string, unit: string, attributes: Record
   // rollout only adds buckets at the top, so a unit that is on stays on.
   return bucket(key, unit) < flag.rollout * 100;
 }
+
+// The value of a config whose schema type is "experiment": named variants,
+// each with the percentage of units it should get. The weights add up to 100.
+export type Experiment = { variants: { name: string; weight: number }[] };
+
+// isExperiment tells an experiment's value from any other config's.
+export function isExperiment(value: unknown): value is Experiment {
+  return typeof value === "object" && value !== null && Array.isArray((value as Experiment).variants);
+}
+
+// assign picks the variant for one unit, exactly as assign in the Go client
+// (client/experiment.go) does. The variants share out the 10,000 buckets in
+// the order they are listed: with weights 50 and 50, the first owns buckets 0
+// to 4,999 and the second 5,000 to 9,999. It returns undefined when the
+// weights do not cover the unit's bucket, which the validator prevents.
+export function assign(experiment: Experiment, key: string, unit: string): string | undefined {
+  const b = bucket(key, unit);
+  let end = 0; // one past the last bucket of the variant being looked at
+  for (const v of experiment.variants) {
+    // Whole buckets, counted as integers: adding up fractions could round
+    // differently in Go and JavaScript, and one user would then get two answers.
+    end += Math.round(v.weight * 100);
+    if (b < end) return v.name;
+  }
+  return undefined;
+}

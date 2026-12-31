@@ -92,7 +92,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `npm test` in `client-ts/`; `make kind-smoke`.
   - Depends on: T11, T6.
 
-- [ ] **T13: Experiments and the flag panel** (M)
+- [x] **T13: Experiments and the flag panel** (M)
   - An experiment has named variants with weights. Both clients return a variant for a user. The status page gains a panel listing flags and experiments with their current rollout.
   - Accept: variant shares match the weights within 1% over 100,000 users. Both languages agree on every test vector. The panel updates when a flag changes.
   - Verify: `go test ./client/...`; `npm test`; view the panel.

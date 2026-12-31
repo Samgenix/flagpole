@@ -5,7 +5,7 @@
 // client/, and uses only what Node ships with.
 import { DatabaseSync } from "node:sqlite";
 
-import { flagOn, isFlag } from "./flag.ts";
+import { assign, flagOn, isExperiment, isFlag } from "./flag.ts";
 
 export class Client {
   #db: DatabaseSync;
@@ -94,5 +94,14 @@ export class Client {
   flag(tenant: string, key: string, unit: string, attributes: Record<string, string>, def: boolean): boolean {
     const v = this.#get(tenant, key);
     return isFlag(v) ? flagOn(v, `${tenant}/${key}`, unit, attributes) : def;
+  }
+
+  // Returns the name of the experiment variant a unit, usually a user ID, is
+  // assigned to. The same unit always gets the same variant while the
+  // experiment's weights stay the same. def is returned when the config is
+  // missing or is not an experiment.
+  variant(tenant: string, key: string, unit: string, def: string): string {
+    const v = this.#get(tenant, key);
+    return (isExperiment(v) ? assign(v, `${tenant}/${key}`, unit) : undefined) ?? def;
   }
 }

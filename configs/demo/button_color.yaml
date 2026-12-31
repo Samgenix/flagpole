@@ -1,0 +1,13 @@
+# An experiment. The demo services answer /variant?user=<id> with the name of
+# the variant that user is assigned to.
+schema:
+  type: experiment
+value:
+  # Each variant gets its weight as a percentage of users; the weights add up
+  # to 100. The order matters: see decision 30 before reordering or reweighting
+  # an experiment that is running.
+  variants:
+    - name: blue
+      weight: 50
+    - name: green
+      weight: 50

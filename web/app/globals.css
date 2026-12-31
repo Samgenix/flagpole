@@ -59,6 +59,13 @@ tbody th {
   font-family: ui-monospace, monospace;
 }
 
+/* A flag's state can be a long sentence: let it wrap, so the columns after
+   it stay in view. */
+.wrap {
+  white-space: normal;
+  min-width: 14rem;
+}
+
 .number {
   text-align: right;
   font-variant-numeric: tabular-nums;

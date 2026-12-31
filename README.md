@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. Experiments and staged rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) and assign users to experiment variants inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. The status page also lists every flag and experiment with its current state. Staged rollout and exposure events are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -130,16 +130,32 @@ To watch a change spread, run a second agent under another name, then change the
 go run ./cmd/agent -tenants demo -pod second-pod -db second.db -addr 127.0.0.1:8082
 ```
 
+An experiment is a config of type `experiment`: named variants, each with a weight in percent. [`configs/demo/button_color.yaml`](configs/demo/button_color.yaml) splits users 50/50 between `blue` and `green`. The variants share out the same 10,000 buckets in the order they are listed, so `blue` owns buckets 0 to 4,999. Both demos answer `/variant` for a user, and agree:
+
+```bash
+for user in ada user-1 user-10; do
+  echo "$user: go=$(curl -s "127.0.0.1:8000/variant?user=$user") node=$(curl -s "127.0.0.1:8001/variant?user=$user")"
+done
+```
+
+`user-10` is in bucket 5812 of this experiment, so it gets `green`. Change the weights to 60 and 40, apply, and it moves to `blue`: the users in buckets 5,000 to 5,999 change variant and nobody else does. [Decision 30](DECISIONS.md) says what that means for an experiment that is already running.
+
+The status page has a second table, "Flags and experiments", with the rollout, rules and weights of each and the version that set them. It refreshes by itself, so the apply above shows there within 2 seconds. The same list is on the server:
+
+```bash
+curl 127.0.0.1:8080/v1/flags
+```
+
 ### On a local Kubernetes cluster
 
 This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, MinIO, the server, the status page, five pods of the Go demo and two of the Node demo. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
 
 ```bash
 make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
-make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag, then start a new pod with the server scaled to zero
+make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag and an experiment, then start a new pod with the server scaled to zero
 make kind-down    # delete the cluster
 ```
 
-While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Run `make kind-smoke` again and watch the five rows move to the new version. The smoke test creates its own token inside the cluster and owns the `demo` tenant there.
+While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Run `make kind-smoke` again and watch the rows move to the new version, and the flag `demo/new_checkout` change its rollout. The smoke test creates its own token inside the cluster and owns the `demo` tenant there.
 
 The manifests are in [`k8s/`](k8s/demo.yaml); `demo.yaml` and `demo-node.yaml` are the ones with the sidecar.

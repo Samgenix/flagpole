@@ -67,3 +67,20 @@ test("flag reads the file", (t) => {
     assert.equal(c.flag("checkout", key, "user-1", {}, false), false);
   }
 });
+
+test("variant reads the file", (t) => {
+  const path = tempFile();
+  write(path, 1, "button_color", '{"variants":[{"name":"blue","weight":0},{"name":"green","weight":100}]}');
+  write(path, 2, "new_ui", '{"rollout":100}');
+  write(path, 3, "timeout_ms", "250");
+  const c = new Client(path);
+  t.after(() => c.close());
+
+  assert.equal(c.variant("checkout", "button_color", "user-1", "none"), "green");
+  // A config that is missing, or is not an experiment, gives the caller's default.
+  for (const key of ["missing", "new_ui", "timeout_ms"]) {
+    assert.equal(c.variant("checkout", key, "user-1", "none"), "none");
+  }
+  // And an experiment is not a flag.
+  assert.equal(c.flag("checkout", "button_color", "user-1", {}, true), true);
+});

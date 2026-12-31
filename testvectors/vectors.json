@@ -52,5 +52,33 @@
     {"name": "the first rule that matches decides",
      "flag": {"rollout": 0, "rules": [{"attribute": "country", "in": ["NG"], "on": false}, {"attribute": "plan", "in": ["pro"], "on": true}]},
      "key": "demo/new_checkout", "unit": "ada", "attributes": {"country": "NG", "plan": "pro"}, "on": false}
+  ],
+  "variants": [
+    {"name": "bucket 2958 is in the first half",
+     "experiment": {"variants": [{"name": "control", "weight": 50}, {"name": "treatment", "weight": 50}]}, "key": "demo/button_color", "unit": "ada", "variant": "control"},
+    {"name": "bucket 7683 is in the second half",
+     "experiment": {"variants": [{"name": "control", "weight": 50}, {"name": "treatment", "weight": 50}]}, "key": "demo/button_color", "unit": "user-1", "variant": "treatment"},
+    {"name": "bucket 5812 is in the second half at 50/50",
+     "experiment": {"variants": [{"name": "control", "weight": 50}, {"name": "treatment", "weight": 50}]}, "key": "demo/button_color", "unit": "user-10", "variant": "treatment"},
+    {"name": "at 60/40 the first variant grows to bucket 5999, so bucket 5812 moves to it",
+     "experiment": {"variants": [{"name": "control", "weight": 60}, {"name": "treatment", "weight": 40}]}, "key": "demo/button_color", "unit": "user-10", "variant": "control"},
+    {"name": "at 60/40 bucket 7683 stays where it was",
+     "experiment": {"variants": [{"name": "control", "weight": 60}, {"name": "treatment", "weight": 40}]}, "key": "demo/button_color", "unit": "user-1", "variant": "treatment"},
+    {"name": "29.58% is buckets 0 to 2957, so bucket 2958 is in the second variant",
+     "experiment": {"variants": [{"name": "control", "weight": 29.58}, {"name": "treatment", "weight": 70.42}]}, "key": "demo/button_color", "unit": "ada", "variant": "treatment"},
+    {"name": "29.59% is buckets 0 to 2958, so bucket 2958 is in the first variant",
+     "experiment": {"variants": [{"name": "control", "weight": 29.59}, {"name": "treatment", "weight": 70.41}]}, "key": "demo/button_color", "unit": "ada", "variant": "control"},
+    {"name": "weight 100 takes everyone",
+     "experiment": {"variants": [{"name": "control", "weight": 100}, {"name": "treatment", "weight": 0}]}, "key": "demo/button_color", "unit": "user-1", "variant": "control"},
+    {"name": "weight 0 takes nobody",
+     "experiment": {"variants": [{"name": "control", "weight": 0}, {"name": "treatment", "weight": 100}]}, "key": "demo/button_color", "unit": "ada", "variant": "treatment"},
+    {"name": "three variants: buckets 0 to 3329",
+     "experiment": {"variants": [{"name": "blue", "weight": 33.3}, {"name": "green", "weight": 33.3}, {"name": "red", "weight": 33.4}]}, "key": "demo/button_color", "unit": "ada", "variant": "blue"},
+    {"name": "three variants: buckets 3330 to 6659",
+     "experiment": {"variants": [{"name": "blue", "weight": 33.3}, {"name": "green", "weight": 33.3}, {"name": "red", "weight": 33.4}]}, "key": "demo/button_color", "unit": "user-10", "variant": "green"},
+    {"name": "three variants: buckets 6660 to 9999",
+     "experiment": {"variants": [{"name": "blue", "weight": 33.3}, {"name": "green", "weight": 33.3}, {"name": "red", "weight": 33.4}]}, "key": "demo/button_color", "unit": "user-1", "variant": "red"},
+    {"name": "a variant with weight 0 in the middle is passed over",
+     "experiment": {"variants": [{"name": "blue", "weight": 20}, {"name": "green", "weight": 0}, {"name": "red", "weight": 80}]}, "key": "demo/button_color", "unit": "ada", "variant": "red"}
   ]
 }

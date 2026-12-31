@@ -6,13 +6,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 )
 
 // schema describes what a config's value may be. Type is boolean, number,
-// string, json or flag. A json config may list its fields; the value must
-// then be an object with exactly those fields, each of the listed type. A
-// flag's value has a fixed shape of its own, see checkFlag.
+// string, json, flag or experiment. A json config may list its fields; the
+// value must then be an object with exactly those fields, each of the listed
+// type. A flag's and an experiment's value have a fixed shape of their own,
+// see checkFlag and checkExperiment.
 type schema struct {
 	Type   string            `json:"type"`
 	Fields map[string]string `json:"fields"`
@@ -32,8 +34,11 @@ func Validate(schemaJSON, value json.RawMessage) error {
 	if s.Type != "json" && s.Fields != nil {
 		return fmt.Errorf("schema.fields: only allowed when type is json")
 	}
-	if s.Type == "flag" {
+	switch s.Type {
+	case "flag":
 		return checkFlag(value)
+	case "experiment":
+		return checkExperiment(value)
 	}
 	if err := check("value", s.Type, v); err != nil || s.Fields == nil {
 		return err
@@ -71,7 +76,7 @@ func check(where, want string, v any) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("%s: unknown type %q (want boolean, number, string or json; a config may also be a flag)", where, want)
+	return fmt.Errorf("%s: unknown type %q (want boolean, number, string or json; a config may also be a flag or an experiment)", where, want)
 }
 
 // flag is the value of a config of type flag: the percentage of units that
@@ -103,6 +108,45 @@ func checkFlag(value json.RawMessage) error {
 		case r.On == nil:
 			return fmt.Errorf("rules[%d].on: missing (true or false)", i)
 		}
+	}
+	return nil
+}
+
+// experiment is the value of a config of type experiment: named variants and
+// the percentage of units each should get.
+type experiment struct {
+	Variants []struct {
+		Name   string   `json:"name"`
+		Weight *float64 `json:"weight"`
+	} `json:"variants"`
+}
+
+func checkExperiment(value json.RawMessage) error {
+	var e experiment
+	if err := decodeStrict(value, &e); err != nil {
+		return fmt.Errorf("value: not an experiment: %v", err)
+	}
+	if len(e.Variants) == 0 {
+		return fmt.Errorf(`field "variants": want at least one variant`)
+	}
+	seen := map[string]bool{}
+	total := 0 // in buckets: hundredths of a percent, as the clients count them
+	for i, v := range e.Variants {
+		if err := CheckName(v.Name); err != nil {
+			return fmt.Errorf("variants[%d].name: %v", i, err)
+		}
+		if seen[v.Name] {
+			return fmt.Errorf("variants[%d].name: %q is listed twice", i, v.Name)
+		}
+		seen[v.Name] = true
+		if v.Weight == nil || *v.Weight < 0 || *v.Weight > 100 {
+			return fmt.Errorf("variants[%d].weight: want a percentage from 0 to 100", i)
+		}
+		total += int(math.Round(*v.Weight * 100))
+	}
+	// Exactly 100, so every bucket belongs to a variant and no unit is left out.
+	if total != 10000 {
+		return fmt.Errorf("variants: the weights add up to %v, want 100", float64(total)/100)
 	}
 	return nil
 }

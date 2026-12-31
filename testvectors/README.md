@@ -4,6 +4,7 @@
 
 - `buckets`: a flag's key (`<tenant>/<key>`), a unit ID, and the bucket (0 to 9,999) the unit falls in.
 - `flags`: a flag's value, a unit and its attributes, and whether the flag is on.
+- `variants`: an experiment's value, a unit, and the variant the unit gets.
 
 A bucket can be checked without either library. It is the first four bytes of the SHA-256 of `<key>:<unit>`, read as one number, modulo 10,000:
 

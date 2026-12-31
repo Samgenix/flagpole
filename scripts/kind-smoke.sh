@@ -3,8 +3,10 @@
 #   1. a demo pod's container does not start while its agent is not ready;
 #   2. a config change applied by an owner reaches every demo pod, with no
 #      container restarting, and the same change by a non-owner is refused;
-#   3. the status page lists every pod at the new version;
-#   4. the Go and the Node demo services give each user the same flag answer;
+#   3. the status page lists every pod at the new version, and the flag at
+#      the rollout just applied;
+#   4. the Go and the Node demo services give each user the same flag answer
+#      and the same experiment variant;
 #   5. with the server scaled to zero, a new demo pod still starts from the
 #      snapshot and serves the new value.
 # Exits non-zero at the first check that fails.
@@ -74,8 +76,12 @@ dir=$(mktemp -d)
 mkdir "$dir/demo"
 printf 'owners:\n  - kind-smoke\n' >"$dir/demo/owners.yaml"
 printf 'schema:\n  type: string\nvalue: %s\n' "$greeting" >"$dir/demo/greeting.yaml"
-# A flag for step 4: half of all users, and everyone in NG.
-printf 'schema:\n  type: flag\nvalue:\n  rollout: 50\n  rules:\n    - attribute: country\n      in: [NG]\n      on: true\n' >"$dir/demo/new_checkout.yaml"
+# A flag and an experiment for steps 3 and 4. The rollout is somewhere from 40
+# to 60, picked from the clock, so that most runs change the flag and step 3
+# sees the status page follow. Everyone in NG gets the flag.
+rollout=$((40 + $(date +%s) % 21))
+printf 'schema:\n  type: flag\nvalue:\n  rollout: %s\n  rules:\n    - attribute: country\n      in: [NG]\n      on: true\n' "$rollout" >"$dir/demo/new_checkout.yaml"
+printf 'schema:\n  type: experiment\nvalue:\n  variants:\n    - name: blue\n      weight: 50\n    - name: green\n      weight: 50\n' >"$dir/demo/button_color.yaml"
 
 stranger=$($K exec deploy/server -- /app -new-token kind-smoke-stranger 2>/dev/null)
 if FLAGPOLE_TOKEN=$stranger go run ./cmd/flagpole apply -server "$SERVER" "$dir" >/dev/null 2>&1; then
@@ -88,8 +94,8 @@ reply=$(FLAGPOLE_TOKEN=$token go run ./cmd/flagpole apply -server "$SERVER" "$di
 seq=$(sed -nE 's/.*greeting is now version ([0-9]+).*/\1/p' <<<"$reply")
 [ -n "$seq" ] || fail "apply did not report a new version: $reply"
 echo "   applied demo/greeting = $greeting as version $seq"
-# The same apply may also have written the flag, as a later version. A pod
-# that has everything holds the highest version this apply made.
+# The same apply may also have written the flag and the experiment, as later
+# versions. A pod that has everything holds the highest version this apply made.
 newest=$(sed -nE 's/.* is now version ([0-9]+).*/\1/p' <<<"$reply" | sort -n | tail -1)
 
 # Ask each pod directly, through the Kubernetes API server's proxy to that pod.
@@ -116,6 +122,15 @@ for pod in $pods; do
   done
 done
 echo "   $count of $count pods listed at version $newest, none stale"
+# The flag is the last row of the list (sorted by name, after button_color),
+# so the rollout that follows its name on the line is its own.
+until curl -fsS "$PAGE/api/flags" | grep -Eq "\"key\":\"new_checkout\".*\"rollout\":$rollout[,}]"; do
+  [ $(($(date +%s) - start)) -lt 45 ] || fail "the status page does not show new_checkout at $rollout%"
+  sleep 1
+done
+curl -fsS "$PAGE/api/flags" | grep -q '"key":"button_color","schema":{"type":"experiment"}' ||
+  fail "the status page does not list the experiment button_color"
+echo "   flag new_checkout listed at $rollout%, experiment button_color listed"
 
 echo "4. Go and Node give each user the same answer"
 # ask POD PATH: one request to a demo pod, through the API server's proxy.
@@ -125,27 +140,34 @@ ask() {
 go_pod=${pods%% *}
 node_pods=$($K get pods -l app=demo-node -o jsonpath='{.items[*].metadata.name}')
 [ -n "$node_pods" ] || fail "found no Node demo pods; run 'make kind-up' first"
-# Every pod has the flag once it answers "on" for a user in NG: the rule says
-# so whatever the user's bucket, and without the flag the answer is "off".
+# Every pod has the flag once it answers "on" for a user in NG (the rule says
+# so whatever the user's bucket; without the flag the answer is "off"), and
+# the experiment once it names a variant.
 for pod in $go_pod $node_pods; do
-  until [ "$(ask "$pod" "/flag?user=probe&country=NG")" = "on" ]; do
-    [ $(($(date +%s) - start)) -lt 60 ] || fail "$pod does not have the flag 60s after the change"
+  until [ "$(ask "$pod" "/flag?user=probe&country=NG")" = "on" ] && [ "$(ask "$pod" "/variant?user=probe")" != "none" ]; do
+    [ $(($(date +%s) - start)) -lt 60 ] || fail "$pod does not have the flag and the experiment 60s after the change"
     sleep 1
   done
 done
-on=0
 users=20
+on=0
+blue=0
 for i in $(seq $users); do
-  want=$(ask "$go_pod" "/flag?user=user-$i")
-  for pod in $node_pods; do
-    got=$(ask "$pod" "/flag?user=user-$i")
-    [ "$got" = "$want" ] || fail "flag new_checkout for user-$i: Go pod $go_pod says $want, Node pod $pod says $got"
+  for path in "/flag?user=user-$i" "/variant?user=user-$i"; do
+    want=$(ask "$go_pod" "$path")
+    for pod in $node_pods; do
+      got=$(ask "$pod" "$path")
+      [ "$got" = "$want" ] || fail "$path: Go pod $go_pod says $want, Node pod $pod says $got"
+    done
+    case $want in on) on=$((on + 1)) ;; blue) blue=$((blue + 1)) ;; esac
   done
-  if [ "$want" = "on" ]; then on=$((on + 1)); fi
 done
 # If every user got the same answer, agreeing would prove nothing.
-[ "$on" -gt 0 ] && [ "$on" -lt "$users" ] || fail "at 50%, $on of $users users are on; want some on and some off"
-echo "   flag new_checkout at 50%: 1 Go pod and $(wc -w <<<"$node_pods" | tr -d ' ') Node pods agree on all $users users ($on on, $((users - on)) off)"
+[ "$on" -gt 0 ] && [ "$on" -lt "$users" ] || fail "at $rollout%, $on of $users users are on; want some on and some off"
+[ "$blue" -gt 0 ] && [ "$blue" -lt "$users" ] || fail "at 50/50, $blue of $users users are blue; want some blue and some green"
+nodes=$(wc -w <<<"$node_pods" | tr -d ' ')
+echo "   flag new_checkout at $rollout%: 1 Go pod and $nodes Node pods agree on all $users users ($on on, $((users - on)) off)"
+echo "   experiment button_color at 50/50: they agree on all $users users ($blue blue, $((users - blue)) green)"
 
 echo "5. A new pod starts while the server is down"
 # The snapshot is read the way an agent reads it: a plain GET, here through

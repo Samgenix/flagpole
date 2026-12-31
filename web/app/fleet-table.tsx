@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { REFRESH_MS, usePolled } from "./use-polled";
 
 // One row of GET /v1/fleet on the flagpole server.
 type Pod = {
@@ -11,36 +11,9 @@ type Pod = {
   stale: boolean; // the server has not heard from it for several polls
 };
 
-const REFRESH_MS = 2000;
-
 export default function FleetTable() {
-  const [pods, setPods] = useState<Pod[] | null>(null); // null until the first answer
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    let stopped = false;
-
-    async function load() {
-      try {
-        const res = await fetch("/api/fleet", { cache: "no-store" });
-        if (!res.ok) throw new Error(`status ${res.status}`);
-        const body: { pods: Pod[] } = await res.json();
-        if (stopped) return;
-        setPods(body.pods);
-        setFailed(false);
-      } catch {
-        // Keep showing the last list; the next tick tries again.
-        if (!stopped) setFailed(true);
-      }
-    }
-
-    load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, []);
+  const { data, failed } = usePolled<{ pods: Pod[] }>("/api/fleet");
+  const pods = data ? data.pods : null; // null until the first answer
 
   return (
     <section aria-labelledby="fleet-heading">

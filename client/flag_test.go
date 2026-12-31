@@ -21,6 +21,12 @@ type vectors struct {
 		Attributes map[string]string
 		On         bool
 	}
+	Variants []struct {
+		Name       string
+		Experiment experiment
+		Key, Unit  string
+		Variant    string
+	}
 }
 
 func readVectors(t *testing.T) vectors {

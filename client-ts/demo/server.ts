@@ -1,6 +1,7 @@
 // A small Node service that shows configs in use, the twin of the Go demo in
-// cmd/demo: it answers / with a greeting and /flag with a flag's state for
-// one user, both read through the flagpole client.
+// cmd/demo: it answers / with a greeting, /flag with a flag's state for one
+// user and /variant with the user's variant of an experiment, all read
+// through the flagpole client.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { parseArgs } from "node:util";
 
@@ -24,6 +25,10 @@ export function handler(c: Client) {
       // GET /flag?user=ada&country=NG answers on or off, as the Go demo does.
       const attributes = { country: url.searchParams.get("country") ?? "" };
       res.end(c.flag(TENANT, "new_checkout", user, attributes, false) ? "on\n" : "off\n");
+    } else if (url.pathname === "/variant") {
+      // GET /variant?user=ada answers with the user's variant of the
+      // experiment, or "none" when there is no experiment.
+      res.end(c.variant(TENANT, "button_color", user, "none") + "\n");
     } else {
       res.writeHead(404).end("not found\n");
     }

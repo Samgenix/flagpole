@@ -1,5 +1,5 @@
 // Package api is the data plane's HTTP interface: reading the change feed,
-// listing the pods that poll it, and a few counters. Writes go through package control.
+// listing the pods that poll it, listing the flags, and a few counters. Writes go through package control.
 package api
 
 import (
@@ -20,11 +20,15 @@ type changesResponse struct {
 	Cursor   int64           `json:"cursor"` // pass as after= on the next call
 }
 
+type flagsResponse struct {
+	Flags []store.Version `json:"flags"`
+}
+
 type fleetResponse struct {
 	Pods []PodReport `json:"pods"`
 }
 
-// Handler serves the feed, the fleet list and /metrics. Feed answers are
+// Handler serves the feed, the fleet list, the flag list and /metrics. Feed answers are
 // cached for cacheFor; 0 means every poll asks the database.
 func Handler(s *store.Store, cacheFor time.Duration) http.Handler {
 	mux := http.NewServeMux()
@@ -87,6 +91,16 @@ func Handler(s *store.Store, cacheFor time.Duration) http.Handler {
 
 	mux.HandleFunc("GET /v1/fleet", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, fleetResponse{pods.list()})
+	})
+
+	// Every flag and experiment at its latest version, for the status page.
+	mux.HandleFunc("GET /v1/flags", func(w http.ResponseWriter, r *http.Request) {
+		flags, err := s.Flags(r.Context())
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, flagsResponse{flags})
 	})
 
 	return mux

@@ -173,3 +173,32 @@ func (s *Store) Snapshot(ctx context.Context) (map[string][]Version, int64, erro
 	}
 	return byTenant, cursor, rows.Err()
 }
+
+// Flags returns the latest version of every config that is currently a flag
+// or an experiment, sorted by tenant and key. The status page shows it.
+func (s *Store) Flags(ctx context.Context) ([]Version, error) {
+	// The inner query picks the latest version of each config, as Snapshot
+	// does; the type is checked after that, so a config that used to be a
+	// flag and no longer is one is left out.
+	// shortcut: reads the latest version of every config on each call; add an
+	// index on the type, or cache the answer, when there are many configs.
+	rows, err := s.pool.Query(ctx,
+		`SELECT seq, tenant, key, schema, value, author, created_at FROM (
+		   SELECT DISTINCT ON (tenant, key) * FROM versions ORDER BY tenant, key, seq DESC
+		 ) AS latest
+		 WHERE schema->>'type' IN ('flag', 'experiment') ORDER BY tenant, key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	flags := []Version{} // not nil, so it is [] in JSON
+	for rows.Next() {
+		var v Version
+		if err := rows.Scan(&v.Seq, &v.Tenant, &v.Key, (*[]byte)(&v.Schema), (*[]byte)(&v.Value), &v.Author, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		flags = append(flags, v)
+	}
+	return flags, rows.Err()
+}

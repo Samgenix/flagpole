@@ -17,7 +17,7 @@ import (
 )
 
 // The whole path: Postgres -> server -> agent -> SQLite file -> client -> demo.
-func TestGreetingAndFlagChangeWithoutARestart(t *testing.T) {
+func TestGreetingFlagAndExperimentChangeWithoutARestart(t *testing.T) {
 	s := storetest.Open(t)
 	server := httptest.NewServer(api.Handler(s, 0))
 	defer server.Close()
@@ -85,5 +85,21 @@ func TestGreetingAndFlagChangeWithoutARestart(t *testing.T) {
 	}
 	if got := get("/flag?user=ada&country=US"); got != "off\n" {
 		t.Errorf("a user in US at 0%%: %q, want off", got)
+	}
+
+	// An experiment where one variant has all the weight.
+	if got := get("/variant?user=ada"); got != "none\n" {
+		t.Fatalf("with no experiment config: %q, want none", got)
+	}
+	_, err = s.Put(ctx, tenant, experimentKey, json.RawMessage(`{"type":"experiment"}`),
+		json.RawMessage(`{"variants":[{"name":"blue","weight":0},{"name":"green","weight":100}]}`), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); get("/variant?user=ada") != "green\n"; {
+		if time.Now().After(deadline) {
+			t.Fatalf("5s after the experiment was written the demo answers %q, want green", get("/variant?user=ada"))
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
