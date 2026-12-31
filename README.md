@@ -1,239 +1,233 @@
 # flagpole
 
-A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
+A dynamic config, feature flag and experiment assignment platform. A team changes how a running service behaves by merging a YAML file: turn a feature on for 5% of users, raise a timeout during an incident, or split users between two variants of a page. The change is checked, sent to a few pods first, and taken back by itself if those pods get unhealthy. No service is redeployed or restarted.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) and assign users to experiment variants inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. The status page also lists every flag and experiment with its current state. A change to a config that already has a version goes out in stages: the server hashes each pod's name into a bucket and answers each poll with the version that pod should hold, so 1%, then 10%, 50% and 100% of the pods get it, and an owner can advance, pause or roll back the rollout with one command. Rolling back, to the version before or to any earlier one, writes a new version that copies it. Each agent probes its service's health endpoint and reports the answer with its poll. A health gate in the server advances a rollout while the pods in its stage report healthy and rolls it back by itself when they do not, and the status page shows each rollout's stage and outcome. When a client assigns a user to an experiment variant for the first time, it reports an exposure event to the agent in its pod, in the background, and the agent publishes it to Kafka; a stopped Kafka slows nothing, and the agent drops and counts what its buffer cannot hold. A consumer in the server reads the topic and stores each (experiment, user) pair once in Postgres, committing its Kafka offset only after the write, so a message delivered twice or a restart in the middle changes no count; the status page shows the users counted per variant. The README will carry measured results once they exist.
+It is for product teams who want to change behaviour without a deploy, and for the platform engineer who has to make that safe. Services read configs from a file in their own pod, so they keep working when the platform's backend is down.
 
-- What is being built and what "done" means: [version.md](version.md)
-- Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
-- The task list: [tasks/todo.md](tasks/todo.md)
+This is a student project: a rebuild, at laptop scale, of ideas from two Airbnb Engineering posts about Sitar, their dynamic configuration platform (see [Background](#background)). It is not affiliated with Airbnb, and every number below was measured here, on one laptop.
 
-This is a student rebuild of ideas from two Airbnb Engineering posts on Sitar, their dynamic configuration platform ([Feb 2026](https://medium.com/airbnb-engineering/safeguarding-dynamic-configuration-changes-at-scale-5aca5222ed68), [Jun 2026](https://medium.com/airbnb-engineering/sitar-agent-building-a-reliable-dynamic-configuration-sidecar-at-scale-b7e00c152068)). It is not affiliated with Airbnb.
+![The status page: the fleet, the flags, a rollout rolled back by the health gate, and exposure counts](docs/status-page.png)
 
-## Run what exists
+## How it works
 
-```bash
-make up     # local Postgres on 127.0.0.1:5433, MinIO on 127.0.0.1:9000 and Kafka on 127.0.0.1:9092
-make test   # starts them if needed, then runs the Go tests against them and the TypeScript tests
-make run    # the server on 127.0.0.1:8080
-make down
+```mermaid
+flowchart LR
+    dev["Engineer<br/>YAML file in Git"] -->|pull request| ci["CI<br/>flagpole validate"]
+    ci -->|"flagpole apply<br/>(API token)"| server
+
+    subgraph backend["Backend"]
+        server["flagpole server<br/>owners, stages, health gate, audit log<br/>change feed: cursor + 2 s cache"]
+        pg[("Postgres<br/>every version, rollouts,<br/>audit log, exposures")]
+        minio[("MinIO<br/>one snapshot per tenant")]
+        kafka[["Kafka<br/>exposure events"]]
+        server <--> pg
+        server -->|"writes snapshots"| minio
+        kafka -->|"consumer stores each<br/>(experiment, user) once"| server
+    end
+
+    subgraph pod["Every service pod"]
+        agent["agent (sidecar)"]
+        file[("SQLite file<br/>on a shared volume")]
+        svc["service + client library<br/>(Go or TypeScript)"]
+        agent -->|writes| file
+        file -->|"read into memory,<br/>checked once a second"| svc
+        svc -.->|"exposure events<br/>(localhost)"| agent
+    end
+
+    agent -->|"poll every 10 s:<br/>cursor, pod name, health"| server
+    minio -.->|"snapshot, when the pod starts"| agent
+    agent -.->|publish| kafka
+    page["Status page<br/>(read-only)"] -->|"every 2 s"| server
 ```
 
-Configs are YAML files, one directory per tenant, with an `owners.yaml` beside them. [`configs/`](configs/) is a small example with two tenants, `checkout` and `demo`. The `flagpole` command checks every file against its schema and names the file and field of each problem. [GitHub Actions](.github/workflows/ci.yml) runs it, and the tests, on every pull request:
+1. **A change is a file.** Configs are YAML files, one directory per tenant ([`configs/`](configs/)). `flagpole validate` checks them in CI; `flagpole apply` sends a tenant's directory to the server with the caller's API token. The server validates again, checks the caller is one of the tenant's owners, stores a new immutable version in Postgres and writes the audit log, all in one transaction.
+2. **Agents pull.** Each pod runs an agent beside its service. Every 10 seconds (moved by up to 10% either way) it asks the server "what changed after cursor N?" and writes the answer to a SQLite file that the service container can read. The same request tells the server which pod is asking, which version it holds and whether its service is healthy.
+3. **Services read a file, not the network.** The Go and TypeScript client libraries keep the file's contents in memory and decide flags and experiment variants locally, by hashing the flag name and the user ID into one of 10,000 buckets. The same user gets the same answer in every pod and in both languages.
+4. **A change goes out in stages.** A change to an existing config reaches 1% of the pods first, then 10%, 50% and 100%. The server decides which pods by hashing the pod's name. A health gate moves the rollout on while the pods that have the change report healthy, and rolls it back when one of them reports unhealthy three times in a row.
+5. **Pods start from a snapshot.** The server writes each tenant's current configs to MinIO. A new pod's agent fills its empty file from there before its first poll, so pods can start while the server is down.
+6. **Exposures are counted once.** When a client first assigns a user to an experiment variant it tells its agent, which publishes the event to Kafka. A consumer stores each (experiment, user) pair once in Postgres, however often the event arrives.
+
+Each of these choices, with the alternatives and what it costs, is in [DECISIONS.md](DECISIONS.md). The specification is [version.md](version.md).
+
+## What is guaranteed, and what proves it
+
+Every row names a test in this repository that fails if the guarantee is broken. "kind" tests run on a local Kubernetes cluster; the others run with `make test`.
+
+| Guarantee | How | Proof |
+|---|---|---|
+| A running service keeps reading its configs while the server and the object store are down | The service reads a local file; a failed poll changes nothing in it and the agent stays ready | `make failure-tests`, check 1 ([script](scripts/failure-tests.sh)); `TestRunSurvivesServerOutageAndRecovers` |
+| A service does not notice its agent crashing | The service never talks to the agent to read a config; Kubernetes restarts the agent, which carries on from the same file | `make failure-tests`, check 2 (SIGKILL, service asked several times a second); `TestARestartedAgentServesItsFileWithEverythingDown` |
+| A new pod starts while the server is down | Its agent loads the tenant's snapshot from the object store | `make failure-tests`, check 3; `make kind-smoke`, step 7; `TestANewAgentStartsFromTheSnapshotWhileTheServerIsDown` |
+| A service container never starts without configs | The agent is a native sidecar with a startup probe; Kubernetes starts the service only after the agent's file holds configs | `make kind-smoke`, step 1; `TestWithNoSnapshotAndNoServerTheAgentIsNotReady` |
+| A change reaches every subscribed pod with no restart | Agents poll with a cursor; the client library reloads when the file changes | `make kind-smoke`, step 2; `TestGreetingFlagAndExperimentChangeWithoutARestart` |
+| No pod ever misses a version | Writes run one at a time, so no version number becomes visible below a cursor already handed out | `TestConcurrentWritersNothingMissedNothingRepeated` |
+| An invalid config never reaches the pods | The command-line tool rejects it in CI, and the server validates every request again | `TestValidateRejects`, `TestAnInvalidConfigRejectsTheWholeRequest`; the "Validate the config files" step in [CI](.github/workflows/ci.yml) |
+| Only a tenant's owners can change its configs | A token identifies a person; the server checks that person against the owners it has stored, inside the write's transaction | `TestANonOwnersChangeIsRejectedAndLogged`; `make kind-smoke`, step 2 |
+| Every accepted change, and every rejected one from a known person, is in the audit log | The audit row is written in the same transaction as the change | `TestAnOwnersChangeIsAppliedAndLogged`, `TestANonOwnersChangeIsRejectedAndLogged` |
+| A config that makes a service unhealthy stops at the first stage and is rolled back, with nobody typing anything | Agents report their service's health with each poll; the health gate rolls back after three failed reports in a row | `make failure-tests`, check 4 ([script](scripts/kind-smoke-badconfig.sh)); `TestABadConfigStopsAtTheFirstStageAndIsRolledBack` |
+| The Go and TypeScript clients give the same user the same flag answer and variant | Both hash the same bytes the same way; one file of expected results is checked by both | [`testvectors/`](testvectors/README.md), `TestSharedVectors`, `TestSharedVariantVectors`, `client-ts/test`; `make kind-smoke`, step 4 |
+| Each (experiment, user) pair is stored once, however often its event is delivered | The table's primary key refuses a second row; the consumer commits its Kafka offset only after the write | `TestStoppingTheConsumerMidStreamLosesNothingAndStoresNoDuplicates` (20,000 messages, 10,000 users, consumer stopped mid-stream); `make kind-smoke`, step 5 |
+
+`make failure-tests` was run three times in a row, each on a new cluster, on 2026-12-31. All three exited 0: [run 1](bench/results/failure-tests-run-1.log), [run 2](bench/results/failure-tests-run-2.log), [run 3](bench/results/failure-tests-run-3.log).
+
+## Run it
+
+You need [Docker](https://docs.docker.com/get-docker/) with about 3 GB of memory free, [Go](https://go.dev/dl/) 1.27 or newer, [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation), [kubectl](https://kubernetes.io/docs/tasks/tools/), `make`, and for the TypeScript tests [Node.js](https://nodejs.org) 24 or newer. Nothing else: no accounts, no cloud, no secrets to set.
 
 ```bash
-make validate    # go run ./cmd/flagpole validate configs
-```
-
-A change reaches the server through `flagpole apply`, which sends the directory with the caller's API token. Each person has one token. The server keeps only its hash, takes the author of a change from the token, and refuses a change to a tenant by anyone who is not one of its owners. With the server running, create a token for `alice`, who owns both example tenants, and apply the directory:
-
-```bash
-export FLAGPOLE_TOKEN=$(go run ./cmd/server -new-token alice)    # printed once; the server stores a hash
-go run ./cmd/flagpole apply configs
-go run ./cmd/flagpole apply configs    # the same content again: 0 applied
-curl '127.0.0.1:8080/v1/changes?tenants=checkout&after=0'
-```
-
-The feed answers with the versions after `after` and a `cursor` to pass as `after` next time. Every accepted and rejected change is in the audit log:
-
-```bash
-curl -H "Authorization: Bearer $FLAGPOLE_TOKEN" '127.0.0.1:8080/v1/audit?tenant=checkout'
-```
-
-In a second terminal, run the agent for that tenant. It copies the config into `flagpole.db` and picks up later changes within about 10 seconds:
-
-```bash
-go run ./cmd/agent -tenants checkout
-```
-
-Then, from a third terminal in the same folder:
-
-```bash
-curl -i 127.0.0.1:8081/readyz    # 200 once the first sync has succeeded
-curl 127.0.0.1:8081/status       # cursor, time of the last successful sync, last error
-sqlite3 flagpole.db 'SELECT tenant, key, value FROM configs'
-```
-
-Every minute the server writes a snapshot of each tenant, its current configs and the feed cursor at that moment, to MinIO as `<tenant>.json.gz`. An agent given `-snapshots` fills a new, empty file from there before its first poll, and then asks the feed only for what came after. Stop the server, and a new agent still becomes ready:
-
-```bash
-curl -s 127.0.0.1:9000/flagpole/checkout.json.gz | gunzip    # one snapshot, readable without credentials
-# stop `make run` with Ctrl-C, then:
-go run ./cmd/agent -tenants checkout -snapshots http://127.0.0.1:9000/flagpole -db fresh.db -addr 127.0.0.1:8083
-curl -i 127.0.0.1:8083/readyz    # 200, from the snapshot
-curl 127.0.0.1:8083/status       # ready, with the failed sync as last_error
-```
-
-Start the server again before going on. The Go client library in [`client/`](client/client.go) reads the agent's file for a service. The demo service answers with the `greeting` config of the `demo` tenant, or `hello` when it is not set. Stop the agent above and start it for the demo's tenant, then start the demo:
-
-```bash
-go run ./cmd/agent -tenants demo
-```
-
-```bash
-go run ./cmd/demo
-```
-
-Change `value` in [`configs/demo/greeting.yaml`](configs/demo/greeting.yaml), apply, and ask the demo again. The new greeting arrives after the agent's next poll, with no restart:
-
-```bash
-curl 127.0.0.1:8000
-go run ./cmd/flagpole apply -immediate configs
-curl 127.0.0.1:8000    # repeat for about 10 seconds
-```
-
-`-immediate` sends a change to every pod at once. Without it a change to an existing config goes out in stages, which is shown [further down](#staged-rollout); until then the examples use `-immediate`.
-
-A feature flag is a config of type `flag`: a rollout percentage, and rules that decide the flag for users with certain attributes. [`configs/demo/new_checkout.yaml`](configs/demo/new_checkout.yaml) is at 10%, with a rule that turns it on for two countries. The client decides inside the service: it hashes the flag's name and the user ID into one of 10,000 buckets, and the flag is on when the bucket is below the rollout. Nothing is stored per user and nothing is asked over the network, so the same user gets the same answer in every pod. The demo answers `/flag` for a user:
-
-```bash
-curl '127.0.0.1:8000/flag?user=ada'                  # on: ada is in bucket 433, and 10% is buckets 0 to 999
-curl '127.0.0.1:8000/flag?user=user-1'               # off: bucket 6742
-curl '127.0.0.1:8000/flag?user=user-1&country=NG'    # on: the rule decides before the rollout
-```
-
-Change `rollout` to 70, apply with `-immediate`, and `user-1` turns on. Raising a rollout only adds users; nobody who had the flag loses it. The expected bucket for known inputs is fixed in [`testvectors/`](testvectors/README.md), which also shows how to check one with `shasum`.
-
-The TypeScript client in [`client-ts/`](client-ts/src/client.ts) reads the same file from a Node service and decides flags the same way. It needs Node.js 24 or newer and nothing else: SQLite and SHA-256 come with Node, and Node runs the `.ts` files as they are. Its tests read the same `testvectors/vectors.json` as the Go tests. Start the Node demo beside the Go one, on the same file, and ask both:
-
-```bash
-cd client-ts && npm install && npm test    # the install is only for the type check
-node demo/server.ts --db ../flagpole.db    # 127.0.0.1:8001
+git clone https://github.com/Samgenix/flagpole.git
 ```
 
 ```bash
-for user in ada user-1 user-2 user-3; do
-  echo "$user: go=$(curl -s "127.0.0.1:8000/flag?user=$user") node=$(curl -s "127.0.0.1:8001/flag?user=$user")"
-done
+cd flagpole
 ```
 
-The server reuses its answer to a feed request for 2 seconds (`-feed-cache`), so pods that ask the same question at the same time share one database query. The counters behind that are on `/metrics`:
+Create a one-node Kubernetes cluster named `flagpole` and deploy everything to it: Postgres, MinIO, Kafka, the server, the status page, five pods of a Go demo service and two of a Node one, each with the agent as a sidecar. The first run downloads images and takes several minutes.
 
 ```bash
-for i in 1 2 3 4 5; do curl -s -o /dev/null '127.0.0.1:8080/v1/changes?tenants=checkout&after=0'; done
-curl 127.0.0.1:8080/metrics    # feed requests, cache hits, database queries
+make kind-up
 ```
 
-Each poll also tells the server which pod is asking and which version it holds. The server keeps the last report of each pod:
+Open the status page at <http://127.0.0.1:13000>, keep it visible, and run the smoke test. It applies a change and checks that every pod serves it, checks that the Go and Node services agree on a flag and an experiment, stores exposures, applies a change in stages and rolls it back, and starts a new pod with the server scaled to zero. The rows on the page move as it runs.
 
 ```bash
-curl 127.0.0.1:8080/v1/fleet
+make kind-smoke
 ```
 
-The status page in [`web/`](web/app/fleet-table.tsx) shows that list as a table and refreshes it every 2 seconds. It needs Node.js 20 or newer:
+Then watch the health gate. A healthy change walks through the stages by itself; an empty greeting, which the demo service reports as unhealthy, stops at the first stage and is rolled back. About three minutes.
 
 ```bash
-cd web && npm install && npm run dev    # http://127.0.0.1:3000
+make kind-smoke-badconfig
 ```
 
-To watch a change spread, run a second agent under another name, then change the greeting as above. Each row moves to the new version at that pod's next poll. Stop an agent and its row is marked stale after 30 seconds.
+Delete the cluster when you are done:
 
 ```bash
-go run ./cmd/agent -tenants demo -pod second-pod -db second.db -addr 127.0.0.1:8082
+make kind-down
 ```
 
-An experiment is a config of type `experiment`: named variants, each with a weight in percent. [`configs/demo/button_color.yaml`](configs/demo/button_color.yaml) splits users 50/50 between `blue` and `green`. The variants share out the same 10,000 buckets in the order they are listed, so `blue` owns buckets 0 to 4,999. Both demos answer `/variant` for a user, and agree:
+The unit and integration tests need only Docker, Go and Node. They start Postgres, MinIO and Kafka with Docker Compose and run the Go and TypeScript tests against them:
 
 ```bash
-for user in ada user-1 user-10; do
-  echo "$user: go=$(curl -s "127.0.0.1:8000/variant?user=$user") node=$(curl -s "127.0.0.1:8001/variant?user=$user")"
-done
+make test
 ```
 
-`user-10` is in bucket 5812 of this experiment, so it gets `green`. Change the weights to 60 and 40, apply with `-immediate`, and it moves to `blue`: the users in buckets 5,000 to 5,999 change variant and nobody else does. [Decision 30](DECISIONS.md) says what that means for an experiment that is already running.
-
-The status page has a second table, "Flags and experiments", with the rollout, rules and weights of each and the version that set them. It refreshes by itself, so the apply above shows there within 2 seconds. The same list is on the server:
+The failure tests and the benchmarks create and delete clusters of their own (`flagpole-failure` and `flagpole-bench`), so they can run while the first cluster is up. On a machine with less than about 3 GB of Docker memory free, run them with the first cluster deleted.
 
 ```bash
-curl 127.0.0.1:8080/v1/flags
+make failure-tests
 ```
-
-### Staged rollout
-
-Without `-immediate`, a new version of a config that already has one starts a rollout. The server gives every pod a bucket from 0 to 9,999 by hashing its name, and a stage is a threshold: at 1% the pods in buckets 0 to 99 get the new version, and the others keep the old one. The stages are 1%, 10%, 50% and 100%. With only a few pods the first 1% of the buckets is usually empty, so a stage is widened to reach the pod with the lowest bucket. A config's first version has nothing to replace and goes to every pod at once.
-
-With the two agents from above running (the demo's own and `second-pod`), change the greeting again and apply it in stages:
 
 ```bash
-go run ./cmd/flagpole apply configs            # greeting is now version N, going to 1% of pods first
-curl 127.0.0.1:8080/v1/rollouts                # the stage, its threshold, and how many pods hold the version
-curl 127.0.0.1:8081/status 127.0.0.1:8082/status    # only the agent in the stage has moved its cursor to N
-go run ./cmd/flagpole advance demo greeting    # 10%; again for 50% and 100%; once more and the rollout is done
-go run ./cmd/flagpole pause demo greeting      # stays at its stage until someone advances it
-go run ./cmd/flagpole rollback demo greeting   # every pod is back on the value from before, at its next poll
+make bench
 ```
 
-Advancing, pausing and rolling back are each one write on the server, and a pod follows at its next poll: the server decides what each pod gets, so nothing has to be sent to the agents. While a config is rolling out, another change to it is refused. A rollback does not delete anything. It writes a new version that copies the old one, so the history shows the change and its undoing. The same command returns a config to any earlier version:
+`make failure-tests` takes about nine minutes and `make bench` about an hour and a quarter. To run each part by hand on your own machine without Kubernetes (the server, an agent, the clients, a staged rollout, the exposure pipeline), follow [docs/walkthrough.md](docs/walkthrough.md).
 
-```bash
-go run ./cmd/flagpole rollback -to 3 demo greeting    # a new version that copies version 3
-```
+## Measured results
 
-Each of these is in the audit log with the person who did it. Only an owner of the tenant may do them.
+Everything in this section was measured on 2026-12-31 on one laptop: Apple M5, 10 cores, 16 GB memory, Docker 29.7.2, 10 CPUs with 7.75 GB of memory shared by every container on the machine (other projects' containers were running too), and a one-node kind cluster inside it. The demo services are small. These are measurements of this setup, not predictions for a larger one.
 
-### Health gate
+Each number is in a JSON file that a script in this repository wrote, with every raw sample and the method in words. `make bench` runs them all; [`bench/results/summary.md`](bench/results/summary.md) is the full set of tables, written by the same program.
 
-Nobody has to type `advance`. Started with `-health <URL>`, an agent asks its service's health endpoint before each poll and sends the answer with the poll. In the server a loop, the health gate, looks at every rollout in progress every two seconds (`-gate-every`):
+### How long a change takes to reach every pod
 
-- when every pod in the stage has reported healthy three times in a row with the new version, it advances the rollout, and after 100% ends it as done;
-- when any pod in the stage has reported unhealthy three times in a row, it rolls the change back, the same way `flagpole rollback` does;
-- a paused rollout is never advanced, but is still rolled back if its pods fail.
+![Time for a change to reach every pod: median and p99 at 5, 10 and 25 pods](bench/results/propagation.svg)
 
-Three in a row, so one slow answer from a health endpoint changes nothing. The counts start again when a pod is given a new version or a new stage begins, so each stage is judged on reports made with the new version. An agent started without `-health` counts as healthy, so the two local agents above move a rollout on by time alone, about 20 seconds a stage. To step through the stages by hand as in the example above, `pause` the rollout first or start the server with `-gate-every 0`.
+| Pods in the fleet | Changes timed | Fastest | Median (p50) | p90 | p99 | Slowest |
+|---:|---:|---:|---:|---:|---:|---:|
+| 5 | 40 | 6.98 s | 9.43 s | 10.86 s | 11.59 s | 11.59 s |
+| 10 | 40 | 7.29 s | 9.65 s | 11.18 s | 12.18 s | 12.18 s |
+| 25 | 40 | 8.55 s | 10.99 s | 11.86 s | 12.82 s | 12.82 s |
 
-The demo service has a health endpoint that fails when its greeting is empty, which is a valid string and a useless greeting:
+Script: [`bench/propagation.go`](bench/propagation.go) (`go run ./bench propagation`). Data: [`propagation.json`](bench/results/propagation.json).
 
-```bash
-go run ./cmd/agent -tenants demo -db demo.db -health http://127.0.0.1:8000/healthz    # instead of the agent started above
-curl -i 127.0.0.1:8000/healthz     # 200 ok; 503 while the greeting is ""
-curl 127.0.0.1:8080/v1/fleet       # per pod: "healthy" and "failed", the reports in a row
-```
+- The clock runs from the server accepting the change until the agent in every pod has written it to its file and reported the new version. A service notices the changed file up to 1 second later; that second is not in these numbers.
+- Agents poll every 10 seconds and the server caches feed answers for 2 seconds, so the slowest pod sets the time and it sits near one poll interval. This is what a pull model costs.
+- With 40 changes per size the 99th percentile is simply the slowest change.
+- 25 pods is the largest fleet measured. The benchmark stops growing the fleet when Docker would be left with less than 1,500 MB of memory: it did not go to 50 pods: the Docker VM had 1644 MB of memory available, 25 more pods were expected to take about 625 MB, and the benchmark keeps 1500 MB free.
+- This is the second run. In the first, the medians were 8.61 s, 9.34 s and 10.81 s, and one of the 40 changes at 25 pods took 39.01 s; the cause was not found. That run then went on to 50 pods and Docker stopped answering. What is left of it is in [`propagation-attempt-1.log`](bench/results/propagation-attempt-1.log).
 
-What the gate did is in the audit log and the version history under the name `health-gate`.
+### Database queries per poll
 
-### Exposure events
+![Database queries per poll with and without the feed cache, for 10, 50 and 200 simulated agents](bench/results/queries-steady.svg)
 
-An experiment is only useful if someone can later count who saw which variant. So the first time a service assigns a user to a variant, its client library also reports an exposure event: the experiment, the variant, the unit ID and the time. The event goes to the agent in the same pod over localhost, and the agent publishes it to the Kafka topic `flagpole.exposures`. Nothing on that path waits. `Variant` puts the event on a queue and returns; a background sender posts it to the agent; the agent answers at once and hands it to its Kafka client, which holds up to 10,000 events while Kafka is slow or down. What does not fit is dropped and counted.
+No config changes during the run, agents keeping their cursor:
 
-With the server running and `configs` applied as above, start an agent with `-kafka` and the demo with `-agent` (stop the earlier agent and demo first, they use the same ports):
+| Simulated agents | Feed cache | Polls in 60 s | SQL statements | Statements per poll |
+|---:|---|---:|---:|---:|
+| 10 | off | 61 | 61 | 1 |
+| 10 | 2 s | 60 | 22 | 0.367 |
+| 50 | off | 297 | 297 | 1 |
+| 50 | 2 s | 300 | 28 | 0.093 |
+| 200 | off | 1,197 | 1,197 | 1 |
+| 200 | 2 s | 1,205 | 30 | 0.025 |
 
-```bash
-go run ./cmd/agent -tenants demo -db demo.db -kafka 127.0.0.1:9092
-go run ./cmd/demo -db demo.db -agent http://127.0.0.1:8081
-curl '127.0.0.1:8000/variant?user=user-1'
-curl '127.0.0.1:8000/variant?user=user-1'    # the same user again: no second event
-curl '127.0.0.1:8000/variant?user=user-2'
-curl 127.0.0.1:8081/status                   # "exposures_dropped": 0
-# Read the topic from its start: two events. It stops by itself after 8 seconds without a new one.
-docker compose exec -e KAFKA_HEAP_OPTS=-Xmx64m kafka /opt/kafka/bin/kafka-console-consumer.sh \
-  --bootstrap-server localhost:9092 --topic flagpole.exposures --from-beginning --timeout-ms 8000
-```
+Script: [`bench/queries.go`](bench/queries.go) (`go run ./bench queries`). Data: [`queries.json`](bench/results/queries.json), 24 runs. The same chart with a config change every 10 seconds is [`queries-changing.svg`](bench/results/queries-changing.svg).
 
-The Node demo takes `--agent` and does the same. A client remembers which users it has reported, so a user is reported once per process; after a restart, or from a second pod, the same user is reported again, and Kafka itself may deliver a message twice. Removing those repeats is the consumer's job.
+- These agents are simulated: loops in one process that call the agent's real `Fetch` function with the agent's real timing, against the real feed handler and a real Postgres. They are not pods. They measure how many statements the server sends, nothing else.
+- Without the cache every poll costs one statement. With it, the server sends about one statement per 2-second window however many agents ask, so the cost per poll falls as the fleet grows.
+- The cursor does not change this count. Agents that asked from the beginning on every poll cost 29 statements for 1,191 polls at 200 agents, against 30 for 1,205 with the cursor. What the cursor changes is the size of the answer: 0 versions per poll with it, 101 (the whole history) without it.
+- With a config change every 10 seconds, 200 agents cost 0.031 statements per poll with the cursor and 0.024 without.
 
-Start the server with `-kafka` and it also runs that consumer. It reads the topic in batches of up to 500 and stores each batch in the table `exposures`, whose primary key is the experiment and the unit ID: a pair that is already there is left alone. Only then does it tell Kafka how far it has read. If it stops between the two steps, it reads that batch again after a restart, and storing it again changes nothing.
+### How long a new pod takes to start
 
-```bash
-go run ./cmd/server -kafka 127.0.0.1:9092    # instead of `make run`
-curl 127.0.0.1:8080/v1/exposures             # users per variant: user-1 and user-2 from above, each once
-curl '127.0.0.1:8000/variant?user=user-3'
-curl 127.0.0.1:8080/v1/exposures             # one more, a moment later
-docker compose exec postgres psql -U flagpole -c 'SELECT experiment, variant, unit_id, exposed_at FROM exposures'
-```
+![Time for a new pod to become Ready with and without the snapshot, server up and server down](bench/results/startup.svg)
 
-The last command is how an analysis tool would read the result: one row per user and experiment, with the variant and the time of the first event that arrived. The status page has an Exposures table with the same counts.
+| Server | Snapshot | Pods started | Pod Ready: fastest | median | slowest | Agent has configs: median | Configs came from |
+|---|---|---:|---:|---:|---:|---:|---|
+| up | yes | 20 | 1.89 s | 2.94 s | 4.80 s | 14.7 ms | snapshot |
+| up | no | 20 | 1.76 s | 2.86 s | 3.13 s | 16.2 ms | server |
+| down | yes | 5 | 1.99 s | 2.95 s | 3.32 s | 21.1 ms | snapshot |
+| down | no | 1 | not Ready after 60 s | | | | nowhere |
 
-### On a local Kubernetes cluster
+Script: [`bench/startup.go`](bench/startup.go) (`go run ./bench startup`). Data: [`startup.json`](bench/results/startup.json).
 
-This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, MinIO, Kafka, the server, the status page, five pods of the Go demo and two of the Node demo. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
+- Pods were started one at a time. "Pod Ready" is timed from outside, from `kubectl scale` until the Deployment is available, so it includes scheduling, starting two containers and Kubernetes' probe intervals (1 second and 2 seconds). "Agent has configs" is the agent's own log line.
+- The snapshot does not make a pod start faster here. The feed sent a new agent 100 versions and the snapshot held 1; either way the agent had its configs within milliseconds, and the probes are most of the three seconds.
+- What the snapshot buys is the last two rows: with the server down, pods with the snapshot started, and the pod without it was not Ready after 60 seconds.
 
-```bash
-make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
-make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag and an experiment, check that ten new users assigned by several pods are stored once each, apply a change in stages and roll it back, then start a new pod with the server scaled to zero
-make kind-smoke-badconfig   # the health gate: a healthy staged change finishes by itself, then an empty greeting stops at the first stage and is rolled back; about three minutes
-make kind-down    # delete the cluster
-```
+## Known limitations
 
-While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Run `make kind-smoke` again and watch the rows move to the new version, and the flag `demo/new_checkout` change its rollout. The smoke test creates its own token inside the cluster and owns the `demo` tenant there. Run `make kind-smoke-badconfig` with the page open and the Rollouts table shows each stage, then the rollback and the pod that caused it, while the Fleet table shows that pod's service as unhealthy.
+**Scale.** One laptop, one Kubernetes node, Docker with 7.75 GB shared with other containers. The largest real fleet measured is 25 pods; an attempt at 50 made Docker stop answering. The query benchmark goes to 200 agents, but those are loops in one process. Nothing here shows how flagpole behaves with hundreds or thousands of pods, several server replicas, or a real network.
 
-The manifests are in [`k8s/`](k8s/demo.yaml); `demo.yaml` and `demo-node.yaml` are the ones with the sidecar.
+**Where a measurement disagreed with the design notes, the measurement stands:**
+
+- *The cursor does not save database queries.* [Decision 26](DECISIONS.md) credited the cursor for making the feed cache work. The benchmark shows the cache saves just as many queries when every agent asks from the beginning. The cursor's measured effect is a smaller answer.
+- *The snapshot does not speed up a pod's start.* It exists so that a pod can start while the server is down, and that is all the measurement supports.
+- *A killed agent does not recover from the snapshot.* The specification says it does. The failure test shows it recovers from its own file, which survives in the pod; the snapshot is only used by a pod that has no file yet. [Decision 39](DECISIONS.md) has the details.
+- *"Within seconds" means about ten.* A change reaches the last pod after roughly one poll interval: medians of 9.4 to 11.0 seconds, slowest 12.8 seconds in the run reported above, and one unexplained 39-second change in the run before it.
+
+**What the failure tests do not cover.**
+
+- Postgres is never stopped in them. Agents and services do not talk to it, and in the demo cluster its data lives in the pod, so stopping it would delete every config. A real deployment needs a persistent volume and a tested restore.
+- A new pod needs the server or the object store. With both down it does not start; pods that are already running are not affected.
+- The server is one replica. The fleet list and the feed cache live in its memory, so running two would need a shared store first.
+- On a new cluster every agent is restarted once: the server takes longer to come up than the 60 seconds the agent's startup probe allows.
+
+**What is simplified.**
+
+- Merging a pull request does not apply the change by itself. CI validates the files; a person runs `flagpole apply`, because the server here runs on a laptop that GitHub cannot reach.
+- Security is at demo level: the read endpoints and the snapshots need no credentials, the passwords in `k8s/` and `docker-compose.yml` are development defaults, and a token is a name plus a random secret with no expiry.
+- The health gate looks at one health endpoint per pod and acts on three reports in a row. A bad config that does not make the service report unhealthy passes. With a small fleet the first stage is one pod, not 1%.
+- Exposure events are dropped, and counted, when a buffer is full or Kafka is down. Each (experiment, user) pair is stored at most once; a pair whose event was dropped is not stored at all.
+- Deleting a config file does not delete the config, and there is no web page for editing: the status page is read-only.
+- There is no screen recording of the status page yet, only the still image at the top.
+
+The specification lists what is left for a second version: [version.md](version.md#out-of-scope--v2).
+
+## Background
+
+flagpole follows the design described in two Airbnb Engineering posts about Sitar, Airbnb's dynamic configuration platform:
+
+- [Safeguarding dynamic configuration changes at scale](https://medium.com/airbnb-engineering/safeguarding-dynamic-configuration-changes-at-scale-5aca5222ed68) (February 2026) sets out what a config platform has to offer and describes Sitar in four layers: a developer-facing layer, a control plane, a data plane and client libraries. Its main design choices are configs treated as code in a Git workflow, staged rollouts with fast rollbacks, separate control and data planes, and clients that keep a local copy.
+- [Sitar-agent: Building a reliable dynamic configuration sidecar at scale](https://medium.com/airbnb-engineering/sitar-agent-building-a-reliable-dynamic-configuration-sidecar-at-scale-b7e00c152068) (June 2026) follows a config from creation to the periodic updates in each pod, and explains three decisions: a sidecar instead of code inside the service, a pull model with caching on the server side, and SQLite as the local store, for services written in several languages.
+
+From those posts this project takes the sidecar with a local store, the pull-based change feed, the snapshot at start, the Git-based workflow and the staged rollout. Flag evaluation, experiment assignment and the exposure pipeline are not covered by the posts; that part is this project's own design. The posts' figures describe Airbnb's production system and are not repeated here; nothing in this README is a claim about Sitar.
+
+## More
+
+- [version.md](version.md): the specification and what "done" means for version 1.
+- [DECISIONS.md](DECISIONS.md): every design choice, the options, the tradeoff, and what was measured.
+- [docs/walkthrough.md](docs/walkthrough.md): every part run by hand.
+- [tasks/todo.md](tasks/todo.md): the task list the project was built from.

@@ -152,7 +152,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `make bench`.
   - Depends on: T18.
 
-- [ ] **T20: README and publishing** (M)
+- [x] **T20: README and publishing** (M)
   - Architecture diagram, a guarantees table, how to run, the measured numbers with links to their scripts, a known-limitations section, a screen recording of the status page, and links to the two Airbnb posts. Publishing the repository needs Samuel's go-ahead.
   - Accept: a stranger can run the project from the README alone. Every number links to the script that produced it. Nothing is claimed that T18 or T19 did not show.
   - Verify: follow the README on a clean clone.
