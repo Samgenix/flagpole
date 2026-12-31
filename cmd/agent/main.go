@@ -1,5 +1,7 @@
 // Command agent is the flagpole sidecar: it polls the server's change feed
-// and writes configs to a SQLite file shared with the service container.
+// and writes configs to a SQLite file shared with the service container. A
+// new pod fills the file from a snapshot first, so it can start while the
+// server is down.
 package main
 
 import (
@@ -23,6 +25,7 @@ func main() {
 
 	server := flag.String("server", "http://127.0.0.1:8080", "base URL of the flagpole server")
 	tenants := flag.String("tenants", "", "comma-separated tenants to sync (required)")
+	snapshots := flag.String("snapshots", "", "URL of the folder of snapshot files, e.g. http://127.0.0.1:9000/flagpole; empty loads none")
 	db := flag.String("db", "flagpole.db", "path of the SQLite file to write")
 	addr := flag.String("addr", "127.0.0.1:8081", "address to serve /readyz on")
 	// In Kubernetes a container's hostname is its pod's name.
@@ -39,7 +42,7 @@ func main() {
 	}
 	defer conn.Close()
 
-	a := &agent.Agent{Server: *server, Pod: *pod, Tenants: strings.Split(*tenants, ","), DB: conn, Interval: agent.PollInterval}
+	a := &agent.Agent{Server: *server, Pod: *pod, Tenants: strings.Split(*tenants, ","), Snapshots: *snapshots, DB: conn, Interval: agent.PollInterval}
 
 	srv := &http.Server{Addr: *addr, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { log.Fatal(srv.ListenAndServe()) }()

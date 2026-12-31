@@ -3,7 +3,9 @@
 #   1. a demo pod's container does not start while its agent is not ready;
 #   2. a config change applied by an owner reaches every demo pod, with no
 #      container restarting, and the same change by a non-owner is refused;
-#   3. the status page lists every pod at the new version.
+#   3. the status page lists every pod at the new version;
+#   4. with the server scaled to zero, a new demo pod still starts from the
+#      snapshot and serves the new value.
 # Exits non-zero at the first check that fails.
 set -euo pipefail
 
@@ -23,13 +25,21 @@ restarts() {
 
 echo "1. The demo container waits for its agent"
 # The demo Deployment again, as one pod whose agent is pointed at a server
-# that does not exist. Its agent can never sync, so it never becomes ready.
+# and a snapshot store that do not exist. Its agent has nothing to fill its
+# file from, so it never becomes ready.
 $K delete deployment demo-blocked --ignore-not-found >/dev/null
-trap '$K delete deployment demo-blocked --ignore-not-found --wait=false >/dev/null; rm -rf "${dir:-}"' EXIT
+# Whatever happens below, leave the cluster as it was found.
+cleanup() {
+  $K delete deployment demo-blocked --ignore-not-found --wait=false >/dev/null
+  $K scale deployment/server --replicas=1 >/dev/null
+  rm -rf "${dir:-}"
+}
+trap cleanup EXIT
 sed -e 's/name: demo$/name: demo-blocked/' \
   -e 's/app: demo }/app: demo-blocked }/' \
   -e 's/replicas: 5/replicas: 1/' \
   -e 's#http://server:8080#http://no-such-server:8080#' \
+  -e 's#http://minio:9000#http://no-such-store:9000#' \
   k8s/demo.yaml | $K apply -f - >/dev/null
 
 agent_running() {
@@ -45,7 +55,8 @@ sleep 10 # time in which the demo container would start if nothing held it back
 state=$($K get pods -l app=demo-blocked -o jsonpath='{.items[0].status.initContainerStatuses[0].started} {.items[0].status.containerStatuses[0].state.waiting.reason}')
 [ "$state" = "false PodInitializing" ] ||
   fail "blocked pod: agent started / demo waiting reason = '$state', want 'false PodInitializing'"
-echo "   10s after its agent started without a server to sync from, the demo container is still waiting (PodInitializing)"
+echo "   10s after its agent started with no server and no snapshot to load, the demo container is still waiting (PodInitializing)"
+$K delete deployment demo-blocked --wait=false >/dev/null
 
 echo "2. A change reaches every demo pod"
 pods=$($K get pods -l app=demo -o jsonpath='{.items[*].metadata.name}')
@@ -99,5 +110,41 @@ for pod in $pods; do
   done
 done
 echo "   $count of $count pods listed at version $seq, none stale"
+
+echo "4. A new pod starts while the server is down"
+# The snapshot is read the way an agent reads it: a plain GET, here through
+# the API server's proxy to the MinIO pod. grep -a: the file is gzip, read as text after gunzip.
+minio=$($K get pods -l app=minio -o jsonpath='{.items[0].metadata.name}')
+until $K get --raw "/api/v1/namespaces/flagpole/pods/$minio:9000/proxy/flagpole/demo.json.gz" 2>/dev/null | gunzip 2>/dev/null | grep -q "$greeting"; do
+  [ $(($(date +%s) - start)) -lt 90 ] || fail "no snapshot of demo holds $greeting 90s after the change"
+  sleep 1
+done
+echo "   the snapshot of demo holds $greeting"
+
+$K scale deployment/server --replicas=0 >/dev/null
+$K wait --for=delete pod -l app=server --timeout=60s >/dev/null
+curl -fsS -m 3 "$SERVER/v1/fleet" >/dev/null 2>&1 && fail "the server still answers after being scaled to zero"
+echo "   server scaled to zero"
+
+# Delete one demo pod; the Deployment replaces it with a new one, whose file is empty.
+victim=${pods%% *}
+$K delete pod "$victim" --wait=false >/dev/null
+new=""
+down_since=$(date +%s)
+until [ -n "$new" ] && [ "$($K get pod "$new" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = "True" ]; do
+  [ $(($(date +%s) - down_since)) -lt 90 ] || fail "no new demo pod became Ready within 90s with the server down"
+  sleep 1
+  # The new pod is the one whose name was not in the list taken before.
+  for p in $($K get pods -l app=demo -o jsonpath='{.items[*].metadata.name}'); do
+    case " $pods " in *" $p "*) ;; *) new=$p ;; esac
+  done
+done
+got=$($K get --raw "/api/v1/namespaces/flagpole/pods/$new:8000/proxy/")
+[ "$got" = "$greeting" ] || fail "new pod $new serves '$got', want $greeting"
+echo "   new pod $new became Ready in $(($(date +%s) - down_since))s and serves $greeting"
+
+$K scale deployment/server --replicas=1 >/dev/null
+$K rollout status deployment/server --timeout=120s >/dev/null
+echo "   server back"
 
 echo "PASS"

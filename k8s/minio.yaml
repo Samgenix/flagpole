@@ -1,0 +1,46 @@
+# S3-compatible object storage for snapshots. See docker-compose.yml for why
+# the image is Chainguard's build of MinIO, pinned by digest.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: minio
+  namespace: flagpole
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: minio }
+  template:
+    metadata:
+      labels: { app: minio }
+    spec:
+      containers:
+        - name: minio
+          image: cgr.dev/chainguard/minio@sha256:08a1e736f8d668f69ba57cd71c9b7fe10796ae4a33829f7b7af7c2a1dfa4185d
+          args: ["server", "/data"]
+          env:
+            # The same dev defaults as docker-compose.yml. This store is
+            # reachable only from inside the local cluster.
+            - { name: MINIO_ROOT_USER, value: flagpole }
+            - { name: MINIO_ROOT_PASSWORD, value: flagpole-dev }
+          ports:
+            - containerPort: 9000
+          readinessProbe:
+            httpGet: { path: /minio/health/ready, port: 9000 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        # shortcut: the snapshots live and die with the pod; the server writes
+        # them again within one interval. Use a persistent volume to keep them.
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: flagpole
+spec:
+  selector: { app: minio }
+  ports:
+    - port: 9000

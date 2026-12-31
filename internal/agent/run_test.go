@@ -30,22 +30,23 @@ type running struct {
 	err    error         // what Run returned; read only after done is closed
 }
 
-// startAgent runs a.Run in the background against the given server.
+// startAgent runs a new agent with an empty file against the given server.
 func startAgent(t *testing.T, server string, interval time.Duration) *running {
 	t.Helper()
 	db, path := openFile(t)
+	return run(t, &Agent{Server: server, Pod: "test-pod", Tenants: []string{"checkout"}, DB: db, Interval: interval}, path)
+}
+
+// run runs a.Run in the background until the test ends.
+func run(t *testing.T, a *Agent, path string) *running {
+	t.Helper()
 	runCtx, cancel := context.WithCancel(ctx)
-	r := &running{
-		Agent:  &Agent{Server: server, Pod: "test-pod", Tenants: []string{"checkout"}, DB: db, Interval: interval},
-		path:   path,
-		cancel: cancel,
-		done:   make(chan struct{}),
-	}
+	r := &running{Agent: a, path: path, cancel: cancel, done: make(chan struct{})}
 	go func() {
 		r.err = r.Run(runCtx)
 		close(r.done)
 	}()
-	t.Cleanup(func() { // registered after openFile's, so Run stops before the file closes
+	t.Cleanup(func() { // registered after the file's, so Run stops before the file closes
 		cancel()
 		select {
 		case <-r.done:

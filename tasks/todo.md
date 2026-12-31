@@ -61,7 +61,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./internal/control/...`.
   - Depends on: T7.
 
-- [ ] **T9: Snapshot preload** (M)
+- [x] **T9: Snapshot preload** (M)
   - A job writes a compressed snapshot per tenant to MinIO on a schedule. On start, the agent loads the snapshot, then catches up from the feed.
   - Accept: with the server stopped, a new pod still becomes Ready from the snapshot and serves its configs. With MinIO also stopped, a restarted agent serves its existing local file.
   - Verify: `go test ./internal/snapshot/... ./internal/agent/...`; `make kind-smoke-outage`.

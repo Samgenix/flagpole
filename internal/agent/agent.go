@@ -3,12 +3,15 @@
 package agent
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -69,11 +72,15 @@ func Fetch(ctx context.Context, server, pod string, tenants []string, after int6
 
 // Agent is one running sidecar.
 type Agent struct {
-	Server   string        // base URL of the flagpole server, e.g. http://127.0.0.1:8080
-	Pod      string        // this pod's name, shown on the status page; "" sends no report
-	Tenants  []string      // tenants whose configs this pod needs
-	DB       *sql.DB       // from Open
-	Interval time.Duration // PollInterval in production; tests use a shorter one
+	Server  string   // base URL of the flagpole server, e.g. http://127.0.0.1:8080
+	Pod     string   // this pod's name, shown on the status page; "" sends no report
+	Tenants []string // tenants whose configs this pod needs
+	// Snapshots is the URL of the folder of snapshot files, for example
+	// http://minio:9000/flagpole. A new pod loads them before its first poll.
+	// "" loads none.
+	Snapshots string
+	DB        *sql.DB       // from Open
+	Interval  time.Duration // PollInterval in production; tests use a shorter one
 
 	ready    atomic.Bool               // set once by Run, read by /readyz
 	lastSync atomic.Pointer[time.Time] // when a sync last succeeded; nil before the first
@@ -89,14 +96,15 @@ type Status struct {
 	LastError string     `json:"last_error"` // of the most recent sync; "" if it worked
 }
 
-// Handler serves /readyz: 200 once the first sync has succeeded, 503 before.
+// Handler serves /readyz: 200 once the file holds configs to serve (from an
+// earlier run, a snapshot or the first sync), 503 before.
 // Kubernetes starts the service container only after it answers 200.
 // It also serves /status, for a person or a dashboard.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if !a.ready.Load() {
-			http.Error(w, "no successful sync yet", http.StatusServiceUnavailable)
+			http.Error(w, "no configs yet: no snapshot loaded and no successful sync", http.StatusServiceUnavailable)
 			return
 		}
 		io.WriteString(w, "ok\n")
@@ -120,11 +128,19 @@ func (a *Agent) Handler() http.Handler {
 // Run is the poll loop: sync at once, then about every a.Interval, until ctx
 // is cancelled. It returns nil when that happens.
 func (a *Agent) Run(ctx context.Context) error {
+	// Before the first poll: can the file be served already? Then the pod is
+	// ready whether or not the server answers.
+	if err := a.preload(ctx); err != nil {
+		log.Printf("starting with an empty file, so not ready until the server answers: %v", err)
+	} else {
+		a.ready.Store(true)
+	}
+
 	for {
 		// Sync first and wait second, so a new pod is ready without waiting
 		// a whole interval.
 		if changed, err := a.sync(ctx); err == nil {
-			// Ready after the first sync that works. Never set back to false:
+			// Ready, if the preload did not already say so. Never set back to false:
 			// while the server is down the file still holds the last values.
 			a.ready.Store(true)
 			now := time.Now().UTC()
@@ -172,4 +188,66 @@ func (a *Agent) sync(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	return len(versions), Apply(ctx, a.DB, versions, next)
+}
+
+// preload makes sure the file holds configs before the first poll. A file
+// left by an earlier run of the agent is used as it is. A new, empty file is
+// filled from the snapshots. It returns an error when the file is still
+// empty afterwards.
+func (a *Agent) preload(ctx context.Context) error {
+	cursor, err := Cursor(ctx, a.DB)
+	if err != nil || cursor > 0 {
+		return err
+	}
+	if a.Snapshots == "" {
+		return errors.New("no snapshot location given")
+	}
+	// All tenants or nothing: with only some loaded, the service would start
+	// with part of its configs missing.
+	var versions []Version
+	oldest := int64(math.MaxInt64)
+	for _, tenant := range a.Tenants {
+		snap, err := fetchSnapshot(ctx, a.Snapshots, tenant)
+		if err != nil {
+			return fmt.Errorf("snapshot of %s: %w", tenant, err)
+		}
+		versions = append(versions, snap.Versions...)
+		// Snapshots can be from different moments. Continuing from the oldest
+		// cursor misses nothing; versions fetched twice are skipped by Apply.
+		oldest = min(oldest, snap.Cursor)
+	}
+	return Apply(ctx, a.DB, versions, oldest)
+}
+
+// fetchSnapshot downloads and unpacks one tenant's snapshot: a plain GET, no
+// credentials, like the change feed.
+func fetchSnapshot(ctx context.Context, base, tenant string) (snapshotFile, error) {
+	var snap snapshotFile
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+url.PathEscape(tenant)+".json.gz", nil)
+	if err != nil {
+		return snap, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return snap, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return snap, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	unzipped, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		return snap, err
+	}
+	// A limit on the unpacked size, so a damaged file cannot use up the pod's memory.
+	err = json.NewDecoder(io.LimitReader(unzipped, 64<<20)).Decode(&snap)
+	return snap, err
+}
+
+// snapshotFile is the content of <tenant>.json.gz as the server writes it
+// (internal/snapshot): the latest version of each config, and the feed
+// cursor at that moment.
+type snapshotFile struct {
+	Cursor   int64     `json:"cursor"`
+	Versions []Version `json:"versions"`
 }

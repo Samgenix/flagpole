@@ -126,3 +126,30 @@ func (s *Store) Changes(ctx context.Context, tenants []string, after int64) ([]V
 	}
 	return versions, after, rows.Err()
 }
+
+// Snapshot returns the latest version of every config, grouped by tenant, and
+// the newest sequence number of all. Both come from one statement, so they
+// describe the same instant: nothing at or below the cursor is missing.
+func (s *Store) Snapshot(ctx context.Context) (map[string][]Version, int64, error) {
+	// DISTINCT ON keeps the first row of each (tenant, key) group, and the
+	// ORDER BY makes that the one with the highest seq.
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT ON (tenant, key) seq, tenant, key, schema, value, author, created_at,
+		        (SELECT max(seq) FROM versions)
+		 FROM versions ORDER BY tenant, key, seq DESC`)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	byTenant := map[string][]Version{}
+	var cursor int64 // stays 0 when there are no versions at all
+	for rows.Next() {
+		var v Version
+		if err := rows.Scan(&v.Seq, &v.Tenant, &v.Key, (*[]byte)(&v.Schema), (*[]byte)(&v.Value), &v.Author, &v.CreatedAt, &cursor); err != nil {
+			return nil, 0, err
+		}
+		byTenant[v.Tenant] = append(byTenant[v.Tenant], v)
+	}
+	return byTenant, cursor, rows.Err()
+}

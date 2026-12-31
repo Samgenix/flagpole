@@ -17,5 +17,24 @@ services:
       timeout: 2s
       retries: 30
 
+  # S3-compatible object storage for snapshots. MinIO's own images are no
+  # longer published, so this is Chainguard's build of MinIO, pinned by digest
+  # (RELEASE.2026-12-21). The code only uses the S3 API, so any S3-compatible
+  # store can replace this one line.
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:08a1e736f8d668f69ba57cd71c9b7fe10796ae4a33829f7b7af7c2a1dfa4185d
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: flagpole
+      # Dev default for a store reachable only from this machine; override in .env.
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-flagpole-dev}
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - miniodata:/data
+    # No healthcheck: the image has no shell or curl to run one with. The
+    # server answers within a second of starting.
+
 volumes:
   pgdata:
+  miniodata:

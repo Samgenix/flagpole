@@ -15,10 +15,17 @@ spec:
       containers:
         - name: server
           image: flagpole-server:dev
-          args: ["-addr", "0.0.0.0:8080"]
+          # A snapshot every 10 seconds, so the demo and the smoke test do not
+          # wait a minute for one; the default is one minute.
+          args: ["-addr", "0.0.0.0:8080", "-snapshot-every", "10s"]
           env:
             - name: DATABASE_URL
               value: postgres://flagpole:flagpole-dev@postgres:5432/flagpole
+            # Where snapshots are written. If MinIO is down the server logs
+            # the failure and keeps serving.
+            - { name: S3_ENDPOINT, value: "minio:9000" }
+            - { name: S3_ACCESS_KEY, value: flagpole }
+            - { name: S3_SECRET_KEY, value: flagpole-dev }
           ports:
             - containerPort: 8080
           # Ready when a feed request works, which needs the database too.

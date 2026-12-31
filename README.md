@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -13,8 +13,8 @@ This is a student rebuild of ideas from two Airbnb Engineering posts on Sitar, t
 ## Run what exists
 
 ```bash
-make up     # local Postgres on 127.0.0.1:5433
-make test   # starts Postgres if needed, then runs every test against it
+make up     # local Postgres on 127.0.0.1:5433 and MinIO on 127.0.0.1:9000
+make test   # starts both if needed, then runs every test against them
 make run    # the server on 127.0.0.1:8080
 make down
 ```
@@ -54,7 +54,17 @@ curl 127.0.0.1:8081/status       # cursor, time of the last successful sync, las
 sqlite3 flagpole.db 'SELECT tenant, key, value FROM configs'
 ```
 
-The Go client library in [`client/`](client/client.go) reads that file for a service. The demo service answers with the `greeting` config of the `demo` tenant, or `hello` when it is not set. Stop the agent above and start it for the demo's tenant, then start the demo:
+Every minute the server writes a snapshot of each tenant, its current configs and the feed cursor at that moment, to MinIO as `<tenant>.json.gz`. An agent given `-snapshots` fills a new, empty file from there before its first poll, and then asks the feed only for what came after. Stop the server, and a new agent still becomes ready:
+
+```bash
+curl -s 127.0.0.1:9000/flagpole/checkout.json.gz | gunzip    # one snapshot, readable without credentials
+# stop `make run` with Ctrl-C, then:
+go run ./cmd/agent -tenants checkout -snapshots http://127.0.0.1:9000/flagpole -db fresh.db -addr 127.0.0.1:8083
+curl -i 127.0.0.1:8083/readyz    # 200, from the snapshot
+curl 127.0.0.1:8083/status       # ready, with the failed sync as last_error
+```
+
+Start the server again before going on. The Go client library in [`client/`](client/client.go) reads the agent's file for a service. The demo service answers with the `greeting` config of the `demo` tenant, or `hello` when it is not set. Stop the agent above and start it for the demo's tenant, then start the demo:
 
 ```bash
 go run ./cmd/agent -tenants demo
@@ -92,11 +102,11 @@ go run ./cmd/agent -tenants demo -pod second-pod -db second.db -addr 127.0.0.1:8
 
 ### On a local Kubernetes cluster
 
-This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, the server, the status page and five demo pods. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
+This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, MinIO, the server, the status page and five demo pods. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
 
 ```bash
 make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
-make kind-smoke   # apply a config change and check that every demo pod serves the new value
+make kind-smoke   # apply a change, check every demo pod serves it, then start a new pod with the server scaled to zero
 make kind-down    # delete the cluster
 ```
 

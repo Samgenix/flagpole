@@ -14,6 +14,7 @@ import (
 
 	"github.com/Samgenix/flagpole/internal/api"
 	"github.com/Samgenix/flagpole/internal/control"
+	"github.com/Samgenix/flagpole/internal/snapshot"
 	"github.com/Samgenix/flagpole/internal/store"
 )
 
@@ -22,6 +23,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
+	snapshotEvery := flag.Duration("snapshot-every", time.Minute, "how often to write every tenant's snapshot to object storage")
 	newToken := flag.String("new-token", "", "create an API token for this person, print it once and exit")
 	flag.Parse()
 
@@ -41,6 +43,13 @@ func main() {
 		fmt.Println(token)
 		return
 	}
+
+	// Snapshots run beside the HTTP server for as long as the process lives.
+	objects, err := snapshot.Connect()
+	if err != nil {
+		log.Fatal(err)
+	}
+	go (&snapshot.Writer{Store: s, Client: objects, Bucket: snapshot.Bucket}).Run(context.Background(), *snapshotEvery)
 
 	// Two packages, one server: control decides and records writes, api
 	// serves the reads that agents and the status page make.

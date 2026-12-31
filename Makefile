@@ -38,7 +38,7 @@ kind-up:
 	@if $(K) get deployment/demo >/dev/null 2>&1; then running=yes; fi; \
 	kubectl --context kind-flagpole apply -f k8s/ && \
 	if [ -n "$$running" ]; then $(K) rollout restart deployment/server deployment/web deployment/demo; fi
-	for d in postgres server web demo; do $(K) rollout status deployment/$$d --timeout=300s || exit 1; done
+	for d in postgres minio server web demo; do $(K) rollout status deployment/$$d --timeout=300s || exit 1; done
 	@echo "server: http://127.0.0.1:18080   status page: http://127.0.0.1:13000"
 
 kind-smoke:
