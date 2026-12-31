@@ -16,16 +16,9 @@
 # Exits non-zero at the first check that fails.
 set -euo pipefail
 
-K="kubectl --context kind-flagpole -n flagpole"
-SERVER=http://127.0.0.1:18080 # ports from kind/cluster.yaml
-PAGE=http://127.0.0.1:13000
+. "$(dirname "$0")/lib.sh"
 
-fail() {
-  echo "FAIL: $*" >&2
-  exit 1
-}
-
-# One line per demo pod: its name and how often its two containers restarted.
+# One line per Go demo pod (this script restarts none of them): its name and how often its two containers restarted.
 restarts() {
   $K get pods -l app=demo -o jsonpath='{range .items[*]}{.metadata.name} agent={.status.initContainerStatuses[0].restartCount} demo={.status.containerStatuses[0].restartCount}{"\n"}{end}'
 }
@@ -146,10 +139,6 @@ curl -fsS "$PAGE/api/flags" | grep -q '"key":"button_color","schema":{"type":"ex
 echo "   flag new_checkout listed at $rollout%, experiment button_color listed"
 
 echo "4. Go and Node give each user the same answer"
-# ask POD PATH: one request to a demo pod, through the API server's proxy.
-ask() {
-  $K get --raw "/api/v1/namespaces/flagpole/pods/$1:8000/proxy$2"
-}
 go_pod=${pods%% *}
 # Every pod has the flag once it answers "on" for a user in NG (the rule says
 # so whatever the user's bucket; without the flag the answer is "off"), and

@@ -11,34 +11,12 @@
 # Exits non-zero at the first check that fails.
 set -euo pipefail
 
-K="kubectl --context kind-flagpole -n flagpole"
-SERVER=http://127.0.0.1:18080 # ports from kind/cluster.yaml
-PAGE=http://127.0.0.1:13000
+. "$(dirname "$0")/lib.sh"
 
-fail() {
-  echo "FAIL: $*" >&2
-  exit 1
-}
-
-# ask POD PATH: one request to a demo pod, through the API server's proxy.
-ask() {
-  $K get --raw "/api/v1/namespaces/flagpole/pods/$1:8000/proxy$2"
-}
-# serving VALUE: how many demo pods answer / with VALUE.
-serving() {
-  local n=0
-  for pod in $pods; do
-    if [ "$(ask "$pod" /)" = "$1" ]; then n=$((n + 1)); fi
-  done
-  echo "$n"
-}
 # field NAME: one field of the first rollout the server lists. That is the
 # one in progress, or the one that ended last.
 field() {
   curl -fsS "$SERVER/v1/rollouts" | sed -nE "s/^\{\"rollouts\":\[\{[^}]*\"$1\":\"?([^\",}]*)\"?[,}].*/\1/p"
-}
-restarts() {
-  $K get pods -l 'app in (demo, demo-node)' -o jsonpath='{range .items[*]}{.metadata.name} agent={.status.initContainerStatuses[0].restartCount} demo={.status.containerStatuses[0].restartCount}{"\n"}{end}'
 }
 
 pods=$($K get pods -l 'app in (demo, demo-node)' -o jsonpath='{.items[*].metadata.name}')
@@ -47,11 +25,8 @@ total=$(wc -w <<<"$pods" | tr -d ' ')
 
 # A token for a person named kind-smoke, made by the server binary inside its
 # own pod. It is kept in a variable and never printed.
-token=$($K exec deploy/server -- /app -new-token kind-smoke 2>/dev/null)
+token=$(new_token kind-smoke)
 [ -n "$token" ] || fail "could not create an API token in the server pod"
-flagpole() {
-  FLAGPOLE_TOKEN=$token go run ./cmd/flagpole "$@"
-}
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 mkdir "$dir/demo"

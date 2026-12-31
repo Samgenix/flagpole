@@ -1,0 +1,48 @@
+# make failure-tests, run 2 of 3 in a row, started 2026-12-31T18:21:10Z
+CLUSTER=flagpole-failure SERVER_PORT=28080 PAGE_PORT=23000 ./scripts/failure-tests.sh
+0. A fresh cluster
+   cluster flagpole-failure is up with 7 demo pods
+   all 7 pods serve good-1798741485
+1. Backend down: every service still reads its configs
+   server and object store scaled to zero
+   over 30s, 10 rounds of asking all 7 pods: every answer was good-1798741485
+   all 7 agents report a failed poll and are still ready
+   no container restarted
+2. Agent killed: its service does not fail, and it recovers from its own file
+   sent SIGKILL to the agent in demo-5f5f8665f9-6ngxz
+   asked the service in demo-5f5f8665f9-6ngxz 271 times over 15s: every answer was good-1798741485
+   Kubernetes restarted the agent once; it became ready from its local file, with the server and the object store still down
+   the service container did not restart, and nothing restarted in the other pods
+3. New pod with the server down: it starts from the snapshot
+   backend back; the snapshot of demo holds good-1798741485
+   server scaled to zero
+   new pod demo-5f5f8665f9-x4tz4 became Ready within 3s; its agent became ready from the snapshot and it serves good-1798741485
+   server back; all 7 pods, demo-5f5f8665f9-6ngxz and demo-5f5f8665f9-x4tz4 among them, serve a new value, good-1798741485-after
+4. Bad config: the staged rollout stops and rolls back
+   0. Start from a value every pod serves
+      all 7 pods serve good-1798741575
+   1. A healthy change goes through every stage by itself
+      applied demo/greeting = good-1798741575-v2 as version 4, and typed nothing more
+      0s: at 1% of pods, 0 of 7 pods serve the new value
+      10s: at 1% of pods, 1 of 7 pods serve the new value
+      30s: at 10% of pods, 1 of 7 pods serve the new value
+      60s: at 50% of pods, 1 of 7 pods serve the new value
+      65s: at 50% of pods, 2 of 7 pods serve the new value
+      69s: at 50% of pods, 3 of 7 pods serve the new value
+      93s: at 100% of pods, 3 of 7 pods serve the new value
+      95s: at 100% of pods, 5 of 7 pods serve the new value
+      100s: at 100% of pods, 6 of 7 pods serve the new value
+      102s: at 100% of pods, 7 of 7 pods serve the new value
+      124s: done
+      all 7 pods serve good-1798741575-v2
+   2. A bad config stops at the first stage and is rolled back
+      applied demo/greeting = "" as version 9, and typed nothing more
+      38s: rolled back by the health gate: demo-5f5f8665f9-6ngxz failed 3 health checks in a row
+      at most 1 of 7 pods ever served the bad value
+      49s: all 7 pods serve good-1798741575-v2 again
+   3. The status page shows it, and nothing restarted
+      http://127.0.0.1:23000 lists version 9 as rolled back by the health gate
+      no container restarted
+   PASS
+PASS: all four failure tests
+# exit code 0, finished 2026-12-31T18:29:24Z

@@ -140,7 +140,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 
 ## Phase 5: Proof
 
-- [ ] **T18: Failure tests as one script** (M)
+- [x] **T18: Failure tests as one script** (M)
   - A script that, on a fresh kind cluster: stops the backend and checks every service still reads config; kills an agent and checks it recovers; ships a bad config and checks the rollback.
   - Accept: the script exits 0 three times in a row on fresh clusters and prints what it checked.
   - Verify: `make failure-tests`.

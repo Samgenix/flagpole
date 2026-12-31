@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -148,10 +149,18 @@ func (a *Agent) Handler() http.Handler {
 func (a *Agent) Run(ctx context.Context) error {
 	// Before the first poll: can the file be served already? Then the pod is
 	// ready whether or not the server answers.
-	if err := a.preload(ctx); err != nil {
+	start := time.Now()
+	// One log line when the pod becomes ready, saying where its configs came
+	// from. The failure tests and the start-time benchmark read it.
+	ready := func(from string) {
+		if !a.ready.Swap(true) {
+			slog.Info("ready", "from", from, "ms", float64(time.Since(start).Microseconds())/1000)
+		}
+	}
+	if from, err := a.preload(ctx); err != nil {
 		log.Printf("starting with an empty file, so not ready until the server answers: %v", err)
 	} else {
-		a.ready.Store(true)
+		ready(from)
 	}
 
 	for {
@@ -160,7 +169,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if changed, err := a.sync(ctx); err == nil {
 			// Ready, if the preload did not already say so. Never set back to false:
 			// while the server is down the file still holds the last values.
-			a.ready.Store(true)
+			ready("server")
 			now := time.Now().UTC()
 			a.lastSync.Store(&now)
 			a.lastErr.Store(nil)
@@ -237,14 +246,14 @@ func (a *Agent) probe(ctx context.Context) bool {
 // preload makes sure the file holds configs before the first poll. A file
 // left by an earlier run of the agent is used as it is. A new, empty file is
 // filled from the snapshots. It returns an error when the file is still
-// empty afterwards.
-func (a *Agent) preload(ctx context.Context) error {
+// empty afterwards, and otherwise which of the two it was.
+func (a *Agent) preload(ctx context.Context) (from string, err error) {
 	cursor, err := Cursor(ctx, a.DB)
 	if err != nil || cursor > 0 {
-		return err
+		return "local file", err
 	}
 	if a.Snapshots == "" {
-		return errors.New("no snapshot location given")
+		return "", errors.New("no snapshot location given")
 	}
 	// All tenants or nothing: with only some loaded, the service would start
 	// with part of its configs missing.
@@ -253,14 +262,14 @@ func (a *Agent) preload(ctx context.Context) error {
 	for _, tenant := range a.Tenants {
 		snap, err := fetchSnapshot(ctx, a.Snapshots, tenant)
 		if err != nil {
-			return fmt.Errorf("snapshot of %s: %w", tenant, err)
+			return "", fmt.Errorf("snapshot of %s: %w", tenant, err)
 		}
 		versions = append(versions, snap.Versions...)
 		// Snapshots can be from different moments. Continuing from the oldest
 		// cursor misses nothing; versions fetched twice are skipped by Apply.
 		oldest = min(oldest, snap.Cursor)
 	}
-	return Apply(ctx, a.DB, versions, oldest)
+	return "snapshot", Apply(ctx, a.DB, versions, oldest)
 }
 
 // fetchSnapshot downloads and unpacks one tenant's snapshot: a plain GET, no
