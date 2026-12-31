@@ -39,6 +39,19 @@ var ErrNotOwner = errors.New("not an owner of this tenant")
 // last change is still rolling out.
 var ErrRolloutInProgress = errors.New("a rollout of this config is in progress; advance it to the end or roll it back first")
 
+// ErrVersionChanged is returned by Apply for an override of a config that
+// got a newer version after the caller looked at it.
+var ErrVersionChanged = errors.New("this config was changed by someone else just now; look at it again")
+
+// Override makes Apply an emergency override: one person changing one
+// config's value outside Git. The owners list is left as it is, the audit
+// entry's path is "override" and carries the reason, and the config is
+// marked as overridden until a later version or apply replaces the mark.
+type Override struct {
+	Reason string
+	From   int64 // the version whose schema the caller checked the value against
+}
+
 // Stage is how far a rollout has got: its percentage, and the bucket
 // threshold that stands for it. Pods whose bucket is below Buckets get the
 // new version. The zero Stage means "no stages".
@@ -59,7 +72,9 @@ type Stage struct {
 // versions. The first version of a config replaces nothing, so there is
 // nothing to protect or to go back to, and it goes to every pod at once.
 // The zero Stage delivers every version at once.
-func (s *Store) Apply(ctx context.Context, tenant, person string, owners []string, configs map[string]Config, first Stage) (applied []Version, staged []int64, err error) {
+//
+// o is nil except for an emergency override; see Override.
+func (s *Store) Apply(ctx context.Context, tenant, person string, owners []string, configs map[string]Config, first Stage, o *Override) (applied []Version, staged []int64, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -91,9 +106,14 @@ func (s *Store) Apply(ctx context.Context, tenant, person string, owners []strin
 		return nil, nil, ErrNotOwner
 	}
 
+	path, reason := "apply", ""
+	if o != nil {
+		path, reason = "override", o.Reason
+	}
 	var detail []string // what changed, for the audit log
 	wanted := slices.Sorted(slices.Values(owners))
-	if !slices.Equal(current, wanted) {
+	// An override names no owners and changes none.
+	if o == nil && !slices.Equal(current, wanted) {
 		if _, err := tx.Exec(ctx, `INSERT INTO tenants (name) VALUES ($1) ON CONFLICT DO NOTHING`, tenant); err != nil {
 			return nil, nil, err
 		}
@@ -122,7 +142,19 @@ func (s *Store) Apply(ctx context.Context, tenant, person string, owners []strin
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) { // no rows: the config is new
 			return nil, nil, err
 		}
+		if o != nil && prev != o.From {
+			return nil, nil, fmt.Errorf("config %q: %w", key, ErrVersionChanged)
+		}
 		if same {
+			// Git now says what the override said: the mark goes, and no
+			// new version is needed.
+			tag, err := tx.Exec(ctx, `UPDATE configs SET override = '' WHERE tenant = $1 AND key = $2 AND override <> ''`, tenant, key)
+			if err != nil {
+				return nil, nil, err
+			}
+			if tag.RowsAffected() > 0 {
+				detail = append(detail, fmt.Sprintf("%s: agrees with the override in version %d, which is no longer marked", key, prev))
+			}
 			continue
 		}
 		// One rollout per config at a time: a second one on top would have
@@ -138,10 +170,14 @@ func (s *Store) Apply(ctx context.Context, tenant, person string, owners []strin
 			return nil, nil, fmt.Errorf("config %q: %w", key, ErrRolloutInProgress)
 		}
 		v := Version{Tenant: tenant, Key: key, Schema: c.Schema, Value: c.Value, Author: person}
-		if err := insertVersion(ctx, tx, &v); err != nil {
+		if err := insertVersion(ctx, tx, &v, reason); err != nil {
 			return nil, nil, err
 		}
 		applied = append(applied, v)
+		if o != nil {
+			detail = append(detail, fmt.Sprintf("%s: version %d overrides version %d for every pod at once (%s)", key, v.Seq, prev, reason))
+			continue
+		}
 		if prev == 0 || first == (Stage{}) {
 			detail = append(detail, fmt.Sprintf("%s: version %d", key, v.Seq))
 			continue
@@ -161,7 +197,7 @@ func (s *Store) Apply(ctx context.Context, tenant, person string, owners []strin
 	// The audit row commits with the change it describes. An apply that
 	// changed nothing is not a change and is not logged.
 	if len(detail) > 0 {
-		if err := audit(ctx, tx, person, tenant, "apply", "accepted", strings.Join(detail, "; ")); err != nil {
+		if err := audit(ctx, tx, person, tenant, path, "accepted", strings.Join(detail, "; ")); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -169,7 +205,7 @@ func (s *Store) Apply(ctx context.Context, tenant, person string, owners []strin
 }
 
 // RecordRejection adds a rejected change to the audit log. path is how it
-// arrived: "apply", "advance", "pause" or "rollback".
+// arrived: "apply", "override", "advance", "pause" or "rollback".
 func (s *Store) RecordRejection(ctx context.Context, person, tenant, path, reason string) error {
 	return audit(ctx, s.pool, person, tenant, path, "rejected", reason)
 }

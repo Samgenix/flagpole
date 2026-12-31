@@ -140,7 +140,7 @@ func Handler(s *store.Store, pods *fleet.Fleet) http.Handler {
 		if !req.Immediate {
 			first = store.Stage{Percent: Stages[0], Buckets: stageBuckets(Stages[0], 0, pods.Live(tenant))}
 		}
-		applied, staged, err := s.Apply(r.Context(), tenant, person, req.Owners, req.Configs, first)
+		applied, staged, err := s.Apply(r.Context(), tenant, person, req.Owners, req.Configs, first, nil)
 		if errors.Is(err, store.ErrNotOwner) {
 			reject(http.StatusForbidden, person+" is not an owner of "+tenant)
 			return
@@ -156,9 +156,14 @@ func Handler(s *store.Store, pods *fleet.Fleet) http.Handler {
 		writeJSON(w, applyResponse{applied, staged, len(req.Configs) - len(applied)})
 	})
 
-	// Advance, pause or roll back one config's rollout.
+	// Advance, pause or roll back one config's rollout, or override its value.
 	mux.HandleFunc("POST /v1/tenants/{tenant}/configs/{key}/{action}", func(w http.ResponseWriter, r *http.Request) {
-		if person := requirePerson(w, r); person != "" {
+		person := requirePerson(w, r)
+		switch {
+		case person == "":
+		case r.PathValue("action") == "override":
+			override(w, r, s, person)
+		default:
 			rolloutAction(w, r, s, pods, person)
 		}
 	})
@@ -176,6 +181,76 @@ func Handler(s *store.Store, pods *fleet.Fleet) http.Handler {
 	})
 
 	return mux
+}
+
+type overrideRequest struct {
+	Value  json.RawMessage `json:"value"`
+	Reason string          `json:"reason"`
+}
+
+// override handles POST /v1/tenants/{tenant}/configs/{key}/override: an
+// emergency change of one config's value, made outside Git. It is checked
+// against the config's schema and written by store.Apply, as a change from
+// Git is. person has a valid token.
+func override(w http.ResponseWriter, r *http.Request, s *store.Store, person string) {
+	tenant, key := r.PathValue("tenant"), r.PathValue("key")
+	if schema.CheckName(tenant) != nil || schema.CheckName(key) != nil {
+		http.NotFound(w, r)
+		return
+	}
+	reject := func(status int, reason string) {
+		if err := s.RecordRejection(r.Context(), person, tenant, "override", reason); err != nil {
+			serverError(w, err)
+			return
+		}
+		http.Error(w, reason, status)
+	}
+
+	var req overrideRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields() // the schema, above all: an override changes the value and nothing else
+	if err := dec.Decode(&req); err != nil {
+		reject(http.StatusBadRequest, "body: "+err.Error())
+		return
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if req.Reason == "" || len(req.Reason) > 500 {
+		reject(http.StatusBadRequest, "reason: say in up to 500 characters why this cannot wait for a change in Git")
+		return
+	}
+	history, err := s.History(r.Context(), tenant, key)
+	if err != nil {
+		serverError(w, err)
+		return
+	}
+	if len(history) == 0 {
+		// Only Git creates a config.
+		reject(http.StatusNotFound, key+": no such config")
+		return
+	}
+	latest := history[0].Version
+	if err := schema.Validate(latest.Schema, req.Value); err != nil {
+		reject(http.StatusBadRequest, fmt.Sprintf("config %q: %v", key, err))
+		return
+	}
+
+	// The zero Stage: every pod at once. An override is for when waiting is
+	// the harm, as a rollback is.
+	applied, _, err := s.Apply(r.Context(), tenant, person, nil,
+		map[string]store.Config{key: {Schema: latest.Schema, Value: req.Value}},
+		store.Stage{}, &store.Override{Reason: req.Reason, From: latest.Seq})
+	switch {
+	case errors.Is(err, store.ErrNotOwner):
+		reject(http.StatusForbidden, person+" is not an owner of "+tenant)
+	case errors.Is(err, store.ErrRolloutInProgress), errors.Is(err, store.ErrVersionChanged):
+		reject(http.StatusConflict, err.Error())
+	case err != nil:
+		serverError(w, err)
+	case len(applied) == 0:
+		reject(http.StatusConflict, key+" already has this value")
+	default:
+		writeJSON(w, rolloutResponse{Version: &applied[0]})
+	}
 }
 
 // check validates everything in a request, as the flagpole command does

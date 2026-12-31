@@ -15,7 +15,9 @@ export default function Page() {
         it holds, then every staged change and how far it has got, then every
         flag and experiment and its current state, then how many users have
         been shown each experiment variant, then every config with its
-        history, then the audit log. This page is read-only.
+        history, then the audit log. Signed in, an owner can move a rollout
+        and override a config in an emergency; each change asks for
+        confirmation first.
       </p>
       <SignIn />
       <FleetTable />

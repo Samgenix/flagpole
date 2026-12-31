@@ -110,7 +110,7 @@ Each poll also tells the server which pod is asking and which version it holds. 
 curl 127.0.0.1:8080/v1/fleet
 ```
 
-The status page in [`web/`](../web/app/fleet-table.tsx) shows that list as a table and refreshes it every 2 seconds. It needs Node.js 20 or newer:
+The portal in [`web/`](../web/app/page.tsx) shows that list as a table and refreshes it every 2 seconds. Paste the token from above under "Sign in" to read the audit log, move a rollout, see a config's history or override its value from the page. It needs Node.js 20 or newer:
 
 ```bash
 cd web && npm install && npm run dev    # http://127.0.0.1:3000

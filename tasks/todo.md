@@ -171,14 +171,14 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `make test`; open the page against `make run`.
   - Depends on: T20.
 
-- [ ] **T22: Portal writes** (M)
+- [x] **T22: Portal writes** (M)
   - Token sign-in kept for the tab only; advance, pause and roll back; emergency override with a required reason, marked in the audit log and on the page.
   - Accept: each write shows in the audit log under the token's name; a write without a valid token is refused and the page says so; every write asks for confirmation.
   - Verify: `make test`, plus a browser run of each action.
   - Depends on: T21.
 
 ### Checkpoint G: portal
-- [ ] Tests and CI green; the four V1 tables still work.
+- [x] Tests and CI green; the four V1 tables still work.
 
 - [ ] **T23: Push delivery** (M)
   - A change stream on the server; an agent flag to use it, with fallback to polling.

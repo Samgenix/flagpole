@@ -157,7 +157,7 @@ func (s *Store) Rollback(ctx context.Context, tenant, key string, to int64, pers
 	if err != nil {
 		return v, err
 	}
-	if err := insertVersion(ctx, tx, &v); err != nil {
+	if err := insertVersion(ctx, tx, &v, ""); err != nil {
 		return v, err
 	}
 

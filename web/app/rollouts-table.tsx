@@ -1,6 +1,7 @@
 "use client";
 
 import { REFRESH_MS, usePolled } from "./use-polled";
+import { useWrite, type Write } from "./use-write";
 
 // One row of GET /v1/rollouts on the flagpole server: a config version that
 // goes, or went, to the pods in stages.
@@ -20,6 +21,7 @@ type Rollout = {
 export default function RolloutsTable() {
   const { data, failed } = usePolled<{ rollouts: Rollout[] }>("/api/rollouts");
   const rows = data ? data.rollouts : null; // null until the first answer
+  const { ask, ui } = useWrite();
 
   return (
     <section aria-labelledby="rollouts-heading">
@@ -49,6 +51,7 @@ export default function RolloutsTable() {
                 <th scope="col">Pods with it</th>
                 <th scope="col">Outcome</th>
                 <th scope="col">Last step</th>
+                <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -68,12 +71,24 @@ export default function RolloutsTable() {
                     {", "}
                     <time dateTime={r.updated_at}>{new Date(r.updated_at).toLocaleTimeString()}</time>
                   </td>
+                  <td>
+                    <div className="buttons">
+                      {/* Each label names its rollout, so a list of buttons read alone still makes sense. */}
+                      {actions(r).map((a) => (
+                        <button key={a.confirm} type="button" aria-label={`${a.confirm} ${r.tenant}/${r.key}`} onClick={() => ask(a)}>
+                          {a.confirm}
+                        </button>
+                      ))}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+
+      {ui}
 
       <p className="note">
         A change to an existing config goes to 1%, 10%, 50% and then all of
@@ -83,10 +98,45 @@ export default function RolloutsTable() {
         stage by itself. When a pod in the stage fails three times in a row,
         the server gives every pod the old value back. A stage always reaches
         at least one pod, so in a small fleet the first stage is more than 1%.
+        An owner of the tenant can advance, pause or roll back a rollout in
+        progress from here; these are the same writes as the{" "}
+        <code>flagpole</code> command makes.
         The table refreshes every {REFRESH_MS / 1000} seconds.
       </p>
     </section>
   );
+}
+
+// actions are the writes a rollout in progress accepts, each with the
+// question the person confirms first. A rollout that has ended has none.
+function actions(r: Rollout): Write[] {
+  if (r.state !== "active" && r.state !== "paused") {
+    return [];
+  }
+  const name = `${r.tenant}/${r.key}`;
+  const path = `/api/tenants/${r.tenant}/configs/${r.key}/`;
+  const advance: Write = {
+    confirm: "Advance",
+    path: path + "advance",
+    question:
+      r.percent === 100
+        ? `End the rollout of ${name} version ${r.seq} as done? Every pod keeps the new value.`
+        : `Advance ${name} version ${r.seq} from ${r.percent}% of pods to the next stage?${r.state === "paused" ? " This also resumes the paused rollout." : ""}`,
+    done: `advanced ${name}.`,
+  };
+  const pause: Write = {
+    confirm: "Pause",
+    path: path + "pause",
+    question: `Pause the rollout of ${name} version ${r.seq} at ${r.percent}% of pods? The server will no longer advance it by itself; it still rolls it back if a pod turns unhealthy.`,
+    done: `paused ${name}.`,
+  };
+  const rollBack: Write = {
+    confirm: "Roll back",
+    path: path + "rollback",
+    question: `Roll back ${name} version ${r.seq}? Every pod gets the value of version ${r.prev_seq} again, at once.`,
+    done: `rolled back ${name}.`,
+  };
+  return r.state === "paused" ? [advance, rollBack] : [advance, pause, rollBack];
 }
 
 // outcome is a rollout's state in words.

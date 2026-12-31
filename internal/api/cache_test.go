@@ -123,12 +123,12 @@ func TestPodsInAndOutOfAStageShareAQueryButNotAnAnswer(t *testing.T) {
 	config := func(value string) map[string]store.Config {
 		return map[string]store.Config{"timeout_ms": {Schema: json.RawMessage(`{"type":"number"}`), Value: json.RawMessage(value)}}
 	}
-	first, _, err := s.Apply(ctx, "checkout", "alice", []string{"alice"}, config("100"), store.Stage{})
+	first, _, err := s.Apply(ctx, "checkout", "alice", []string{"alice"}, config("100"), store.Stage{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A rollout whose stage is the lower half of the buckets.
-	second, staged, err := s.Apply(ctx, "checkout", "alice", []string{"alice"}, config("200"), store.Stage{Percent: 50, Buckets: 5000})
+	second, staged, err := s.Apply(ctx, "checkout", "alice", []string{"alice"}, config("200"), store.Stage{Percent: 50, Buckets: 5000}, nil)
 	if err != nil || len(staged) != 1 {
 		t.Fatalf("staged apply: %v, %d staged", err, len(staged))
 	}

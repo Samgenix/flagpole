@@ -11,7 +11,10 @@
 #      stored once, and the status page shows the stored counts;
 #   6. a staged change reaches only the pods in its first stage, and a
 #      rollback returns every pod to the value from before;
-#   7. with the server scaled to zero, a new demo pod still starts from the
+#   7. a write through the portal's own routes is refused without a token;
+#      with an owner's token an emergency override reaches every pod, is in
+#      the audit log under that person's name, and the next apply ends it;
+#   8. with the server scaled to zero, a new demo pod still starts from the
 #      snapshot and serves the new value.
 # Exits non-zero at the first check that fails.
 set -euo pipefail
@@ -242,7 +245,45 @@ until [ "$(serving "$greeting")" = "$total" ]; do
 done
 echo "   after the rollback all $total pods serve $greeting again, within $(($(date +%s) - start))s"
 
-echo "7. A new pod starts while the server is down"
+echo "7. The portal's writes need a token and are written to the audit log"
+# These are the requests the page in the browser makes: to the web app's own
+# routes, which pass them to the server with the token.
+override="override-$(date +%s)"
+body="{\"value\":\"$override\",\"reason\":\"kind-smoke $override\"}"
+write="$PAGE/api/tenants/demo/configs/greeting/override"
+reply=$(curl -sS -w '%{http_code}' -X POST -d "$body" "$write" | tr '\n' ' ')
+[ "$reply" = "missing or invalid token 401" ] || fail "an override without a token answered '$reply', want the server's refusal and 401"
+[ "$(curl -sS -o /dev/null -w '%{http_code}' "$PAGE/api/audit")" = 401 ] || fail "the page gave the audit log to a request without a token"
+[ "$(serving "$override")" = 0 ] || fail "the refused override reached a pod"
+echo "   without a token the override and the audit log are refused: missing or invalid token"
+
+# The token goes in a header from a file descriptor, so it is in no command line.
+curl -fsS -o /dev/null -X POST -H @<(echo "Authorization: Bearer $token") -d "$body" "$write" || fail "the override with an owner's token was refused"
+start=$(date +%s)
+until [ "$(serving "$override")" = "$total" ]; do
+  [ $(($(date +%s) - start)) -lt 30 ] || fail "30s after the override only $(serving "$override") of $total pods serve $override"
+  sleep 1
+done
+curl -fsS "$PAGE/api/configs" | grep -Eq "\"key\":\"greeting\"[^}]*\}[^}]*\"override\":\"kind-smoke $override\"" ||
+  fail "the page's config list does not mark demo/greeting as overridden"
+curl -fsS -H @<(echo "Authorization: Bearer $token") "$PAGE/api/audit" |
+  grep -Eq "\"person\":\"kind-smoke\",\"tenant\":\"demo\",\"path\":\"override\",\"outcome\":\"accepted\",\"detail\":\"[^\"]*kind-smoke $override" ||
+  fail "the audit log has no accepted override by kind-smoke with its reason"
+echo "   with the owner's token all $total pods serve $override within $(($(date +%s) - start))s; the page marks the config overridden and the audit log names kind-smoke"
+
+# Git still says $greeting: the next apply puts it back and ends the override.
+printf 'schema:\n  type: string\nvalue: %s\n' "$greeting" >"$dir/demo/greeting.yaml"
+FLAGPOLE_TOKEN=$token go run ./cmd/flagpole apply -server "$SERVER" -immediate "$dir" >/dev/null || fail "the apply after the override was refused"
+start=$(date +%s)
+until [ "$(serving "$greeting")" = "$total" ]; do
+  [ $(($(date +%s) - start)) -lt 30 ] || fail "30s after the apply only $(serving "$greeting") of $total pods serve $greeting"
+  sleep 1
+done
+curl -fsS "$PAGE/api/configs" | grep -Eq "\"key\":\"greeting\"[^}]*\}[^}]*\"override\":\"\"" ||
+  fail "demo/greeting is still marked as overridden after the next apply"
+echo "   after the next apply all $total pods serve $greeting again and the mark is gone"
+
+echo "8. A new pod starts while the server is down"
 # The snapshot is read the way an agent reads it: a plain GET, here through
 # the API server's proxy to the MinIO pod. grep -a: the file is gzip, read as text after gunzip.
 minio=$($K get pods -l app=minio -o jsonpath='{.items[0].metadata.name}')

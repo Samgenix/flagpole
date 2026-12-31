@@ -98,7 +98,7 @@ func (s *Store) Put(ctx context.Context, tenant, key string, schema, value json.
 	if _, err := tx.Exec(ctx, `LOCK TABLE versions IN EXCLUSIVE MODE`); err != nil {
 		return v, err
 	}
-	if err := insertVersion(ctx, tx, &v); err != nil {
+	if err := insertVersion(ctx, tx, &v, ""); err != nil {
 		return v, err
 	}
 	return v, tx.Commit(ctx)
@@ -106,11 +106,15 @@ func (s *Store) Put(ctx context.Context, tenant, key string, schema, value json.
 
 // insertVersion writes v as the next version of its config, creating the
 // tenant and config on first use, and fills in v.Seq and v.CreatedAt.
-func insertVersion(ctx context.Context, tx pgx.Tx, v *Version) error {
+// override is the reason when the version is an emergency override, and ""
+// for every other version: a new version always replaces the mark.
+func insertVersion(ctx context.Context, tx pgx.Tx, v *Version, override string) error {
 	if _, err := tx.Exec(ctx, `INSERT INTO tenants (name) VALUES ($1) ON CONFLICT DO NOTHING`, v.Tenant); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO configs (tenant, key) VALUES ($1, $2) ON CONFLICT DO NOTHING`, v.Tenant, v.Key); err != nil {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO configs (tenant, key, override) VALUES ($1, $2, $3)
+		 ON CONFLICT (tenant, key) DO UPDATE SET override = excluded.override`, v.Tenant, v.Key, override); err != nil {
 		return err
 	}
 	return tx.QueryRow(ctx,
@@ -233,16 +237,18 @@ func (s *Store) Flags(ctx context.Context) ([]Version, error) {
 // ConfigState is a config at its latest version.
 type ConfigState struct {
 	Version
+	Override string `json:"override"` // the reason, while the value comes from an emergency override; "" otherwise
 }
 
 // Configs returns the latest version of every config, sorted by tenant and
-// key. The portal shows it.
+// key, and whether it is overridden. The portal shows it.
 func (s *Store) Configs(ctx context.Context) ([]ConfigState, error) {
 	// shortcut: reads the latest version of every config on each call, like
 	// Flags; cache the answer when there are many configs.
 	rows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT ON (tenant, key) seq, tenant, key, schema, value, author, created_at
-		 FROM versions ORDER BY tenant, key, seq DESC`)
+		`SELECT DISTINCT ON (v.tenant, v.key) v.seq, v.tenant, v.key, v.schema, v.value, v.author, v.created_at, c.override
+		 FROM versions v JOIN configs c ON c.tenant = v.tenant AND c.key = v.key
+		 ORDER BY v.tenant, v.key, v.seq DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +257,7 @@ func (s *Store) Configs(ctx context.Context) ([]ConfigState, error) {
 	configs := []ConfigState{} // not nil, so it is [] in JSON
 	for rows.Next() {
 		var c ConfigState
-		if err := rows.Scan(&c.Seq, &c.Tenant, &c.Key, (*[]byte)(&c.Schema), (*[]byte)(&c.Value), &c.Author, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.Seq, &c.Tenant, &c.Key, (*[]byte)(&c.Schema), (*[]byte)(&c.Value), &c.Author, &c.CreatedAt, &c.Override); err != nil {
 			return nil, err
 		}
 		configs = append(configs, c)

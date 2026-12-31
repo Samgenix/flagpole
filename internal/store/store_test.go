@@ -134,7 +134,7 @@ func TestConcurrentWritersNothingMissedNothingRepeated(t *testing.T) {
 func apply(t *testing.T, s *store.Store, value string, first store.Stage) store.Version {
 	t.Helper()
 	applied, _, err := s.Apply(ctx, "checkout", "alice", []string{"alice"},
-		map[string]store.Config{"timeout_ms": {Schema: number, Value: json.RawMessage(value)}}, first)
+		map[string]store.Config{"timeout_ms": {Schema: number, Value: json.RawMessage(value)}}, first, nil)
 	if err != nil || len(applied) != 1 {
 		t.Fatalf("apply %s: %d versions, %v", value, len(applied), err)
 	}

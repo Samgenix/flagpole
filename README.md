@@ -6,7 +6,7 @@ It is for product teams who want to change behaviour without a deploy, and for t
 
 This is a student project: a rebuild, at laptop scale, of ideas from two Airbnb Engineering posts about Sitar, their dynamic configuration platform (see [Background](#background)). It is not affiliated with Airbnb, and every number below was measured here, on one laptop.
 
-![The status page: the fleet, the flags, a rollout rolled back by the health gate, and exposure counts](docs/status-page.png)
+![The portal, signed in: the fleet, and a paused rollout with its Advance and Roll back buttons](docs/status-page.png)
 
 ## How it works
 
@@ -37,7 +37,7 @@ flowchart LR
     agent -->|"poll every 10 s:<br/>cursor, pod name, health"| server
     minio -.->|"snapshot, when the pod starts"| agent
     agent -.->|publish| kafka
-    page["Status page<br/>(read-only)"] -->|"every 2 s"| server
+    page["Portal<br/>(reads; owners' changes<br/>with their token)"] -->|"every 2 s"| server
 ```
 
 1. **A change is a file.** Configs are YAML files, one directory per tenant ([`configs/`](configs/)). `flagpole validate` checks them in CI; `flagpole apply` sends a tenant's directory to the server with the caller's API token. The server validates again, checks the caller is one of the tenant's owners, stores a new immutable version in Postgres and writes the audit log, all in one transaction.
@@ -57,13 +57,15 @@ Every row names a test in this repository that fails if the guarantee is broken.
 |---|---|---|
 | A running service keeps reading its configs while the server and the object store are down | The service reads a local file; a failed poll changes nothing in it and the agent stays ready | `make failure-tests`, check 1 ([script](scripts/failure-tests.sh)); `TestRunSurvivesServerOutageAndRecovers` |
 | A service does not notice its agent crashing | The service never talks to the agent to read a config; Kubernetes restarts the agent, which carries on from the same file | `make failure-tests`, check 2 (SIGKILL, service asked several times a second); `TestARestartedAgentServesItsFileWithEverythingDown` |
-| A new pod starts while the server is down | Its agent loads the tenant's snapshot from the object store | `make failure-tests`, check 3; `make kind-smoke`, step 7; `TestANewAgentStartsFromTheSnapshotWhileTheServerIsDown` |
+| A new pod starts while the server is down | Its agent loads the tenant's snapshot from the object store | `make failure-tests`, check 3; `make kind-smoke`, step 8; `TestANewAgentStartsFromTheSnapshotWhileTheServerIsDown` |
 | A service container never starts without configs | The agent is a native sidecar with a startup probe; Kubernetes starts the service only after the agent's file holds configs | `make kind-smoke`, step 1; `TestWithNoSnapshotAndNoServerTheAgentIsNotReady` |
 | A change reaches every subscribed pod with no restart | Agents poll with a cursor; the client library reloads when the file changes | `make kind-smoke`, step 2; `TestGreetingFlagAndExperimentChangeWithoutARestart` |
 | No pod ever misses a version | Writes run one at a time, so no version number becomes visible below a cursor already handed out | `TestConcurrentWritersNothingMissedNothingRepeated` |
 | An invalid config never reaches the pods | The command-line tool rejects it in CI, and the server validates every request again | `TestValidateRejects`, `TestAnInvalidConfigRejectsTheWholeRequest`; the "Validate the config files" step in [CI](.github/workflows/ci.yml) |
 | Only a tenant's owners can change its configs | A token identifies a person; the server checks that person against the owners it has stored, inside the write's transaction | `TestANonOwnersChangeIsRejectedAndLogged`; `make kind-smoke`, step 2 |
 | Every accepted change, and every rejected one from a known person, is in the audit log | The audit row is written in the same transaction as the change | `TestAnOwnersChangeIsAppliedAndLogged`, `TestANonOwnersChangeIsRejectedAndLogged` |
+| A change from the portal needs the same token and the same ownership as one from the command line, and is in the audit log under that person's name | The page sends the pasted token with each write through its own routes to the server's write endpoints; it has no access of its own | `make kind-smoke`, step 7 (through the page's routes); `TestAnOverrideIsRefused`, `TestOnlyAnOwnerMayAdvancePauseOrRollBack` |
+| An emergency override is checked like any change, and the config stays marked as overridden until Git says the same or replaces it | It goes through the same validation and the same `Apply` transaction as `flagpole apply`; the mark is one column that every later version and every apply of the config resets | `TestAnOverrideReachesEveryPodAtOnceAndIsMarkedUntilTheNextApply`, `TestAnApplyThatAgreesWithAnOverrideRemovesTheMarkWithoutANewVersion` |
 | A config that makes a service unhealthy stops at the first stage and is rolled back, with nobody typing anything | Agents report their service's health with each poll; the health gate rolls back after three failed reports in a row | `make failure-tests`, check 4 ([script](scripts/kind-smoke-badconfig.sh)); `TestABadConfigStopsAtTheFirstStageAndIsRolledBack` |
 | The Go and TypeScript clients give the same user the same flag answer and variant | Both hash the same bytes the same way; one file of expected results is checked by both | [`testvectors/`](testvectors/README.md), `TestSharedVectors`, `TestSharedVariantVectors`, `client-ts/test`; `make kind-smoke`, step 4 |
 | Each (experiment, user) pair is stored once, however often its event is delivered | The table's primary key refuses a second row; the consumer commits its Kafka offset only after the write | `TestStoppingTheConsumerMidStreamLosesNothingAndStoresNoDuplicates` (20,000 messages, 10,000 users, consumer stopped mid-stream); `make kind-smoke`, step 5 |
@@ -82,13 +84,13 @@ git clone https://github.com/Samgenix/flagpole.git
 cd flagpole
 ```
 
-Create a one-node Kubernetes cluster named `flagpole` and deploy everything to it: Postgres, MinIO, Kafka, the server, the status page, five pods of a Go demo service and two of a Node one, each with the agent as a sidecar. The first run downloads images and takes several minutes.
+Create a one-node Kubernetes cluster named `flagpole` and deploy everything to it: Postgres, MinIO, Kafka, the server, the portal, five pods of a Go demo service and two of a Node one, each with the agent as a sidecar. The first run downloads images and takes several minutes.
 
 ```bash
 make kind-up
 ```
 
-Open the status page at <http://127.0.0.1:13000>, keep it visible, and run the smoke test. It applies a change and checks that every pod serves it, checks that the Go and Node services agree on a flag and an experiment, stores exposures, applies a change in stages and rolls it back, and starts a new pod with the server scaled to zero. The rows on the page move as it runs.
+Open the portal at <http://127.0.0.1:13000>, keep it visible, and run the smoke test. It applies a change and checks that every pod serves it, checks that the Go and Node services agree on a flag and an experiment, stores exposures, applies a change in stages and rolls it back, makes an emergency override through the portal's routes with and without a token, and starts a new pod with the server scaled to zero. The rows on the page move as it runs.
 
 ```bash
 make kind-smoke
@@ -123,6 +125,24 @@ make bench
 ```
 
 `make failure-tests` takes about nine minutes and `make bench` about an hour and a quarter. To run each part by hand on your own machine without Kubernetes (the server, an agent, the clients, a staged rollout, the exposure pipeline), follow [docs/walkthrough.md](docs/walkthrough.md).
+
+## The portal
+
+The page at <http://127.0.0.1:13000> shows the fleet, the rollouts, the flags, the exposure counts, every config, and the audit log, and refreshes every 2 seconds. Reading needs no token, except the audit log, which the server gives only to a person with one. To change something, paste an API token under "Sign in". After the smoke test the `demo` tenant is owned by a person named `kind-smoke`; this prints a new token for that name:
+
+```bash
+kubectl --context kind-flagpole -n flagpole exec deploy/server -- /app -new-token kind-smoke
+```
+
+Signed in as an owner of the tenant you can:
+
+- **Advance, pause or roll back** a rollout in progress, from its row in the Rollouts table. These are the same requests the `flagpole` command sends.
+- **Read a config's history**: "Show" in the Configs table lists every version with its author, time, value and what it changed against the version before, and whether it went out in stages or was withdrawn. "Roll back to this" makes any earlier version current again.
+- **Override a config in an emergency**: a new value and a required reason. The server checks the value against the config's schema and writes it through the same code as `flagpole apply`, to every pod at once. The audit log records it as an `override` with the reason, and the page marks the config as overridden until the next `flagpole apply` of its tenant. Git stays the source of truth: if the file in Git still has the old value, that apply puts the old value back.
+
+![The Configs table with a flag marked as overridden, and that flag's history with what each version changed](docs/portal-configs.png)
+
+Every change asks for confirmation first and then shows the server's answer, including its reason when it refuses: no token, not an owner, a value the schema rejects, or a rollout of that config already in progress. The token is kept in the browser tab's session storage only, never in a cookie or a URL, and is gone when the tab closes. The choices behind this are decisions 42 to 44 in [DECISIONS.md](DECISIONS.md).
 
 ## Measured results
 
@@ -211,8 +231,10 @@ Script: [`bench/startup.go`](bench/startup.go) (`go run ./bench startup`). Data:
 - Security is at demo level: the read endpoints and the snapshots need no credentials, the passwords in `k8s/` and `docker-compose.yml` are development defaults, and a token is a name plus a random secret with no expiry.
 - The health gate looks at one health endpoint per pod and acts on three reports in a row. A bad config that does not make the service report unhealthy passes. With a small fleet the first stage is one pod, not 1%.
 - Exposure events are dropped, and counted, when a buffer is full or Kafka is down. Each (experiment, user) pair is stored at most once; a pair whose event was dropped is not stored at all.
-- Deleting a config file does not delete the config, and there is no web page for editing: the status page is read-only.
-- There is no screen recording of the status page yet, only the still image at the top.
+- Deleting a config file does not delete the config. The portal cannot create or delete a config, change its schema or change a tenant's owners; those go through Git.
+- An emergency override skips the stages and the health gate, so a wrong value reaches every pod within one poll. Nothing but the "overridden" mark reminds anyone to make the same change in Git.
+- The portal has no accounts of its own: signing in is pasting a token, and anyone with a valid token can read the whole audit log. The page was checked by hand with a keyboard and through its HTTP routes; there is no automated browser test.
+- There is no screen recording of the portal yet, only the two still images.
 
 The specification lists what is left for a second version: [version.md](version.md#out-of-scope--v2).
 

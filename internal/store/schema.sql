@@ -10,6 +10,11 @@ CREATE TABLE IF NOT EXISTS configs (
     PRIMARY KEY (tenant, key)
 );
 
+-- The reason of an emergency override while the config's current value comes
+-- from one; '' otherwise. Any later version, and any apply that names the
+-- config, sets it back to ''.
+ALTER TABLE configs ADD COLUMN IF NOT EXISTS override text NOT NULL DEFAULT '';
+
 -- One counter for every version of every config. Its value is the feed cursor.
 CREATE SEQUENCE IF NOT EXISTS version_seq;
 
@@ -44,7 +49,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     at      timestamptz NOT NULL DEFAULT now(),
     person  text NOT NULL,
     tenant  text NOT NULL,
-    path    text NOT NULL, -- how the change arrived: 'apply', 'advance', 'pause', 'rollback', or 'gate' for the health gate
+    path    text NOT NULL, -- how the change arrived: 'apply', 'override', 'advance', 'pause', 'rollback', or 'gate' for the health gate
     outcome text NOT NULL, -- 'accepted' or 'rejected'
     detail  text NOT NULL
 );
