@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -80,6 +80,13 @@ Change `value` in [`configs/demo/greeting.yaml`](configs/demo/greeting.yaml), ap
 curl 127.0.0.1:8000
 go run ./cmd/flagpole apply configs
 curl 127.0.0.1:8000    # repeat for about 10 seconds
+```
+
+The server reuses its answer to a feed request for 2 seconds (`-feed-cache`), so pods that ask the same question at the same time share one database query. The counters behind that are on `/metrics`:
+
+```bash
+for i in 1 2 3 4 5; do curl -s -o /dev/null '127.0.0.1:8080/v1/changes?tenants=checkout&after=0'; done
+curl 127.0.0.1:8080/metrics    # feed requests, cache hits, database queries
 ```
 
 Each poll also tells the server which pod is asking and which version it holds. The server keeps the last report of each pod:

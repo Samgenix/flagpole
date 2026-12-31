@@ -14,11 +14,13 @@ import (
 
 // put writes a config version straight to the store. Writing over HTTP is
 // package control's job and is tested there.
-func put(t *testing.T, s *store.Store, tenant, key, value string) {
+func put(t *testing.T, s *store.Store, tenant, key, value string) store.Version {
 	t.Helper()
-	if _, err := s.Put(context.Background(), tenant, key, json.RawMessage(`{"type":"number"}`), json.RawMessage(value), "test"); err != nil {
+	v, err := s.Put(context.Background(), tenant, key, json.RawMessage(`{"type":"number"}`), json.RawMessage(value), "test")
+	if err != nil {
 		t.Fatal(err)
 	}
+	return v
 }
 
 func changes(t *testing.T, base, query string) changesResponse {
@@ -40,7 +42,7 @@ func changes(t *testing.T, base, query string) changesResponse {
 
 func TestChanges(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(Handler(s))
+	srv := httptest.NewServer(Handler(s, 0))
 	defer srv.Close()
 
 	put(t, s, "checkout", "timeout_ms", "100")
@@ -65,7 +67,7 @@ func TestChanges(t *testing.T) {
 }
 
 func TestBadRequests(t *testing.T) {
-	srv := httptest.NewServer(Handler(storetest.Open(t)))
+	srv := httptest.NewServer(Handler(storetest.Open(t), 0))
 	defer srv.Close()
 
 	for _, query := range []string{"", "tenants=checkout&after=abc", "tenants=checkout&after=-1"} {

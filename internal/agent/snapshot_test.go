@@ -57,7 +57,7 @@ func TestAfterTheSnapshotTheAgentAsksOnlyForWhatCameAfter(t *testing.T) {
 	// The real feed, with a note of the cursor each poll asked from.
 	var mu sync.Mutex
 	var asked []int64
-	feed := api.Handler(s)
+	feed := api.Handler(s, 0)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 		mu.Lock()
@@ -85,7 +85,7 @@ func TestAfterTheSnapshotTheAgentAsksOnlyForWhatCameAfter(t *testing.T) {
 
 func TestARestartedAgentServesItsFileWithEverythingDown(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(api.Handler(s))
+	srv := httptest.NewServer(api.Handler(s, 0))
 	put(t, s, "checkout", "timeout_ms", "100")
 
 	// A first agent fills the file, then stops, as when its container is killed.
@@ -133,7 +133,7 @@ func TestAMissingSnapshotMeansAFullFetch(t *testing.T) {
 	if err := w.Client.RemoveObject(ctx, w.Bucket, "search.json.gz", minio.RemoveObjectOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(api.Handler(s))
+	srv := httptest.NewServer(api.Handler(s, 0))
 	defer srv.Close()
 
 	db, path := openFile(t)

@@ -19,7 +19,7 @@ import (
 // The whole path: Postgres -> server -> agent -> SQLite file -> client -> demo.
 func TestGreetingChangesWithoutARestart(t *testing.T) {
 	s := storetest.Open(t)
-	server := httptest.NewServer(api.Handler(s))
+	server := httptest.NewServer(api.Handler(s, 0))
 	defer server.Close()
 
 	path := filepath.Join(t.TempDir(), "flagpole.db")

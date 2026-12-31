@@ -27,7 +27,7 @@ func getFleet(t *testing.T, base string) []PodReport {
 
 func TestFleetListsTheLastReportOfEachPod(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(Handler(s))
+	srv := httptest.NewServer(Handler(s, 0))
 	defer srv.Close()
 
 	if got := getFleet(t, srv.URL); got == nil || len(got) != 0 {

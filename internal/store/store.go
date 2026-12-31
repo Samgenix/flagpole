@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -17,8 +18,22 @@ import (
 var schemaSQL string
 
 type Store struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	queries atomic.Int64 // SQL statements sent so far
 }
+
+// Queries returns how many SQL statements this store has sent to Postgres.
+// The count comes from the driver, so nothing can query without being counted.
+func (s *Store) Queries() int64 { return s.queries.Load() }
+
+// The two methods below make Store a pgx "tracer": the driver calls
+// TraceQueryStart before every statement it sends.
+func (s *Store) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	s.queries.Add(1)
+	return ctx
+}
+
+func (s *Store) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 // Version is one immutable value of one config. Seq comes from a single
 // sequence shared by all configs, so it also orders versions across configs.
@@ -47,15 +62,20 @@ func URL() string {
 
 // Open connects and creates the tables if they are missing.
 func Open(ctx context.Context, url string) (*Store, error) {
-	pool, err := pgxpool.New(ctx, url)
+	config, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := pool.Exec(ctx, schemaSQL); err != nil {
-		pool.Close()
+	s := &Store{}
+	config.ConnConfig.Tracer = s // count every statement, see Queries
+	if s.pool, err = pgxpool.NewWithConfig(ctx, config); err != nil {
 		return nil, err
 	}
-	return &Store{pool}, nil
+	if _, err := s.pool.Exec(ctx, schemaSQL); err != nil {
+		s.pool.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 func (s *Store) Close() { s.pool.Close() }

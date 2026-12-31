@@ -1,11 +1,13 @@
-// Package api is the data plane's HTTP interface: reading the change feed and
-// listing the pods that poll it. Writes go through package control.
+// Package api is the data plane's HTTP interface: reading the change feed,
+// listing the pods that poll it, and a few counters. Writes go through package control.
 package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,8 +24,11 @@ type fleetResponse struct {
 	Pods []PodReport `json:"pods"`
 }
 
-func Handler(s *store.Store) http.Handler {
+// Handler serves the feed, the fleet list and /metrics. Feed answers are
+// cached for cacheFor; 0 means every poll asks the database.
+func Handler(s *store.Store, cacheFor time.Duration) http.Handler {
 	mux := http.NewServeMux()
+	cache := &feedCache{keepFor: cacheFor, entries: map[string]cachedAnswer{}}
 	// Agents poll every 10 seconds, so 30 seconds of silence is three missed polls.
 	pods := &fleet{staleAfter: 30 * time.Second, forgetAfter: 10 * time.Minute, pods: map[string]PodReport{}}
 
@@ -51,12 +56,33 @@ func Handler(s *store.Store) http.Handler {
 			}
 			pods.report(pod, tenants, after)
 		}
-		versions, cursor, err := s.Changes(r.Context(), tenants, after)
+		// The key is the question: which tenants, after which cursor. The
+		// tenants are sorted so that "a,b" and "b,a" share an answer.
+		sorted := slices.Sorted(slices.Values(tenants))
+		key := strings.Join(sorted, ",") + "|" + strconv.FormatInt(after, 10)
+		body, err := cache.get(key, func() ([]byte, error) {
+			versions, cursor, err := s.Changes(r.Context(), tenants, after)
+			if err != nil {
+				return nil, err
+			}
+			return json.Marshal(changesResponse{versions, cursor})
+		})
 		if err != nil {
 			serverError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, changesResponse{versions, cursor})
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(body)
+	})
+
+	// Counters in the Prometheus text format. Database queries per poll is
+	// flagpole_db_queries_total divided by flagpole_feed_requests_total,
+	// while nothing else is using the database.
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		fmt.Fprintf(w, "# TYPE flagpole_feed_requests_total counter\nflagpole_feed_requests_total %d\n", cache.requests.Load())
+		fmt.Fprintf(w, "# TYPE flagpole_feed_cache_hits_total counter\nflagpole_feed_cache_hits_total %d\n", cache.hits.Load())
+		fmt.Fprintf(w, "# TYPE flagpole_db_queries_total counter\nflagpole_db_queries_total %d\n", s.Queries())
 	})
 
 	mux.HandleFunc("GET /v1/fleet", func(w http.ResponseWriter, r *http.Request) {

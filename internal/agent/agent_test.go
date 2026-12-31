@@ -120,7 +120,7 @@ func TestApplyKeepsLatestVersionAndCursor(t *testing.T) {
 
 func TestFetchReturnsVersionsAfterCursor(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(api.Handler(s))
+	srv := httptest.NewServer(api.Handler(s, 0))
 	defer srv.Close()
 
 	put(t, s, "checkout", "timeout_ms", "100")
@@ -150,7 +150,7 @@ func TestFetchReturnsVersionsAfterCursor(t *testing.T) {
 }
 
 func TestFetchReportsFailure(t *testing.T) {
-	srv := httptest.NewServer(api.Handler(storetest.Open(t)))
+	srv := httptest.NewServer(api.Handler(storetest.Open(t), 0))
 
 	// The server refuses a request without tenants.
 	if _, _, err := Fetch(ctx, srv.URL, "", nil, 0); err == nil || !strings.Contains(err.Error(), "400") {

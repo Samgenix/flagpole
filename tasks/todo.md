@@ -67,7 +67,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./internal/snapshot/... ./internal/agent/...`; `make kind-smoke-outage`.
   - Depends on: T6.
 
-- [ ] **T10: Cheap polls** (S)
+- [x] **T10: Cheap polls** (S)
   - Cache feed responses for a few seconds, keyed by tenant set and cursor. Count database queries per request in a metric.
   - Accept: many agents polling with the same cursor inside the cache window cause one database query. A new version is still delivered within one cache window plus one poll.
   - Verify: `go test ./internal/api/...` asserting the query count.
