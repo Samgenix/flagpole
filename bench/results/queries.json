@@ -1,0 +1,278 @@
+{
+  "meta": {
+    "date": "2026-12-31T18:49:35Z",
+    "machine": "Apple M5, 10 cores, 16 GB memory, darwin/arm64",
+    "docker": "Docker 29.7.2, 10 CPUs",
+    "docker_memory_gb": 7.75,
+    "kind": "kind v0.33.0 go1.27.0 darwin/arm64",
+    "go": "go1.27.5"
+  },
+  "method": "The server's feed handler (internal/api) runs in the benchmark's process against the Postgres from `make up`, in a schema of its own. Each simulated agent is a loop that calls the agent's own Fetch function over HTTP and waits as the agent does: 10 seconds, moved by up to 10% either way, after a random first wait of up to 10 seconds. They are loops in one process, not pods. db_queries is the change in the store's count of SQL statements over the run, less the statements of the benchmark's own writes. With the cursor an agent starts at the newest version and passes on the cursor it is given; without it, it asks from 0 every time. In a changing run one config gets a new version every 10 seconds.",
+  "history_versions": 101,
+  "runs": [
+    {
+      "agents": 10,
+      "cache": false,
+      "cursor": true,
+      "changing": false,
+      "seconds": 60,
+      "polls": 61,
+      "db_queries": 61,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 0
+    },
+    {
+      "agents": 10,
+      "cache": false,
+      "cursor": false,
+      "changing": false,
+      "seconds": 60,
+      "polls": 59,
+      "db_queries": 59,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 101
+    },
+    {
+      "agents": 10,
+      "cache": true,
+      "cursor": true,
+      "changing": false,
+      "seconds": 60,
+      "polls": 60,
+      "db_queries": 22,
+      "db_queries_per_poll": 0.367,
+      "versions_returned_per_poll": 0
+    },
+    {
+      "agents": 10,
+      "cache": true,
+      "cursor": false,
+      "changing": false,
+      "seconds": 60,
+      "polls": 60,
+      "db_queries": 19,
+      "db_queries_per_poll": 0.317,
+      "versions_returned_per_poll": 101
+    },
+    {
+      "agents": 50,
+      "cache": false,
+      "cursor": true,
+      "changing": false,
+      "seconds": 60,
+      "polls": 297,
+      "db_queries": 297,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 0
+    },
+    {
+      "agents": 50,
+      "cache": false,
+      "cursor": false,
+      "changing": false,
+      "seconds": 60,
+      "polls": 301,
+      "db_queries": 301,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 101
+    },
+    {
+      "agents": 50,
+      "cache": true,
+      "cursor": true,
+      "changing": false,
+      "seconds": 60,
+      "polls": 300,
+      "db_queries": 28,
+      "db_queries_per_poll": 0.093,
+      "versions_returned_per_poll": 0
+    },
+    {
+      "agents": 50,
+      "cache": true,
+      "cursor": false,
+      "changing": false,
+      "seconds": 60,
+      "polls": 297,
+      "db_queries": 27,
+      "db_queries_per_poll": 0.091,
+      "versions_returned_per_poll": 101
+    },
+    {
+      "agents": 200,
+      "cache": false,
+      "cursor": true,
+      "changing": false,
+      "seconds": 60,
+      "polls": 1197,
+      "db_queries": 1197,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 0
+    },
+    {
+      "agents": 200,
+      "cache": false,
+      "cursor": false,
+      "changing": false,
+      "seconds": 60,
+      "polls": 1189,
+      "db_queries": 1189,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 101
+    },
+    {
+      "agents": 200,
+      "cache": true,
+      "cursor": true,
+      "changing": false,
+      "seconds": 60,
+      "polls": 1205,
+      "db_queries": 30,
+      "db_queries_per_poll": 0.025,
+      "versions_returned_per_poll": 0
+    },
+    {
+      "agents": 200,
+      "cache": true,
+      "cursor": false,
+      "changing": false,
+      "seconds": 60,
+      "polls": 1191,
+      "db_queries": 29,
+      "db_queries_per_poll": 0.024,
+      "versions_returned_per_poll": 101
+    },
+    {
+      "agents": 10,
+      "cache": false,
+      "cursor": true,
+      "changing": true,
+      "seconds": 60,
+      "polls": 60,
+      "db_queries": 60,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 0.83
+    },
+    {
+      "agents": 10,
+      "cache": false,
+      "cursor": false,
+      "changing": true,
+      "seconds": 60,
+      "polls": 60,
+      "db_queries": 60,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 108.45
+    },
+    {
+      "agents": 10,
+      "cache": true,
+      "cursor": true,
+      "changing": true,
+      "seconds": 60,
+      "polls": 60,
+      "db_queries": 19,
+      "db_queries_per_poll": 0.317,
+      "versions_returned_per_poll": 0.83
+    },
+    {
+      "agents": 10,
+      "cache": true,
+      "cursor": false,
+      "changing": true,
+      "seconds": 60,
+      "polls": 60,
+      "db_queries": 21,
+      "db_queries_per_poll": 0.35,
+      "versions_returned_per_poll": 118.52
+    },
+    {
+      "agents": 50,
+      "cache": false,
+      "cursor": true,
+      "changing": true,
+      "seconds": 60,
+      "polls": 301,
+      "db_queries": 301,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 0.83
+    },
+    {
+      "agents": 50,
+      "cache": false,
+      "cursor": false,
+      "changing": true,
+      "seconds": 60,
+      "polls": 300,
+      "db_queries": 300,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 128.51
+    },
+    {
+      "agents": 50,
+      "cache": true,
+      "cursor": true,
+      "changing": true,
+      "seconds": 60,
+      "polls": 299,
+      "db_queries": 29,
+      "db_queries_per_poll": 0.097,
+      "versions_returned_per_poll": 0.82
+    },
+    {
+      "agents": 50,
+      "cache": true,
+      "cursor": false,
+      "changing": true,
+      "seconds": 60,
+      "polls": 299,
+      "db_queries": 27,
+      "db_queries_per_poll": 0.09,
+      "versions_returned_per_poll": 138.41
+    },
+    {
+      "agents": 200,
+      "cache": false,
+      "cursor": true,
+      "changing": true,
+      "seconds": 60,
+      "polls": 1213,
+      "db_queries": 1213,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 0.82
+    },
+    {
+      "agents": 200,
+      "cache": false,
+      "cursor": false,
+      "changing": true,
+      "seconds": 60,
+      "polls": 1199,
+      "db_queries": 1199,
+      "db_queries_per_poll": 1,
+      "versions_returned_per_poll": 148.5
+    },
+    {
+      "agents": 200,
+      "cache": true,
+      "cursor": true,
+      "changing": true,
+      "seconds": 60,
+      "polls": 1204,
+      "db_queries": 37,
+      "db_queries_per_poll": 0.031,
+      "versions_returned_per_poll": 0.83
+    },
+    {
+      "agents": 200,
+      "cache": true,
+      "cursor": false,
+      "changing": true,
+      "seconds": 60,
+      "polls": 1210,
+      "db_queries": 29,
+      "db_queries_per_poll": 0.024,
+      "versions_returned_per_poll": 158.46
+    }
+  ]
+}

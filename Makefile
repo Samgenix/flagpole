@@ -1,4 +1,4 @@
-.PHONY: test validate up down run kind-up kind-smoke kind-smoke-badconfig kind-down failure-tests
+.PHONY: test validate up down run kind-up kind-smoke kind-smoke-badconfig kind-down failure-tests bench
 
 # Pass a POSTGRES_PASSWORD override from .env to the Go commands, as Compose does.
 -include .env
@@ -61,6 +61,11 @@ kind-smoke-badconfig:
 # deletes: backend down, agent killed, new pod with the server down, bad config.
 failure-tests:
 	CLUSTER=flagpole-failure SERVER_PORT=28080 PAGE_PORT=23000 ./scripts/failure-tests.sh
+
+# The benchmarks behind the numbers in the README; about an hour and a quarter.
+# Results and charts are written to bench/results/.
+bench:
+	CLUSTER=flagpole-bench SERVER_PORT=28081 PAGE_PORT=23001 ./scripts/bench.sh
 
 kind-down:
 	kind delete cluster --name $(CLUSTER)

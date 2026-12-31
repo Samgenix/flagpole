@@ -146,7 +146,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `make failure-tests`.
   - Depends on: T15, T9.
 
-- [ ] **T19: Benchmarks** (M)
+- [x] **T19: Benchmarks** (M)
   - Scripts that measure: propagation time (p50 and p99) at several fleet sizes; database queries per poll with and without the cache and cursor; pod start time with and without the snapshot. Raw results are saved as JSON and plotted.
   - Accept: each script runs from one command and writes its JSON and chart. Each states the machine and fleet size it ran on.
   - Verify: `make bench`.

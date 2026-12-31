@@ -1,0 +1,189 @@
+{
+  "meta": {
+    "date": "2026-12-31T20:49:11Z",
+    "machine": "Apple M5, 10 cores, 16 GB memory, darwin/arm64",
+    "docker": "Docker 29.7.2, 10 CPUs",
+    "docker_memory_gb": 7.75,
+    "kind": "kind v0.33.0 go1.27.0 darwin/arm64",
+    "go": "go1.27.5"
+  },
+  "method": "One pod at a time: a copy of the demo Deployment is scaled from 0 to 1 and back. pod_ready_seconds runs from just before `kubectl scale` to the return of `kubectl rollout status`, on the machine that runs the benchmark, so it includes scheduling, starting two containers and the probes (the agent's startup probe runs every 1 s, the service's readiness probe every 2 s). agent_ready_ms is the agent's own log line: from the start of its run loop until its file held configs. Without the snapshot the agent is started with an empty -snapshots flag and must get everything from the server. Before the first pod, the benchmark writes versions of demo/greeting so that the feed has a history; feed_versions_from_zero is what a new agent without a snapshot is sent.",
+  "feed_versions_from_zero": 100,
+  "snapshot_versions": 1,
+  "runs": [
+    {
+      "snapshot": true,
+      "server_up": true,
+      "pods": 20,
+      "pod_ready_seconds": [
+        3.52,
+        2.86,
+        2.98,
+        1.91,
+        1.89,
+        4.24,
+        4.8,
+        2.7,
+        3.47,
+        2.94,
+        3.01,
+        1.99,
+        2.94,
+        3.03,
+        1.94,
+        2.96,
+        3.12,
+        2.6,
+        3.19,
+        2.84
+      ],
+      "agent_ready_ms": [
+        18.2,
+        16.7,
+        28.5,
+        18.8,
+        9.3,
+        18.4,
+        72.6,
+        13.7,
+        7.9,
+        14.7,
+        9.3,
+        8.6,
+        11.8,
+        18.9,
+        28.7,
+        10,
+        37.6,
+        14.1,
+        12.1,
+        16.8
+      ],
+      "agent_ready_from": "snapshot",
+      "pod_ready_seconds_stats": {
+        "N": 20,
+        "Min": 1.89,
+        "P50": 2.94,
+        "P90": 3.52,
+        "P99": 4.8,
+        "Max": 4.8
+      },
+      "agent_ready_ms_stats": {
+        "N": 20,
+        "Min": 7.9,
+        "P50": 14.7,
+        "P90": 28.7,
+        "P99": 72.6,
+        "Max": 72.6
+      }
+    },
+    {
+      "snapshot": false,
+      "server_up": true,
+      "pods": 20,
+      "pod_ready_seconds": [
+        2.94,
+        3.06,
+        2.83,
+        2.19,
+        2.85,
+        3,
+        2.57,
+        2.96,
+        2.3,
+        1.76,
+        2.9,
+        2.93,
+        3.07,
+        2.86,
+        2.74,
+        3.13,
+        2.96,
+        3.01,
+        2.51,
+        1.94
+      ],
+      "agent_ready_ms": [
+        19.5,
+        23.4,
+        15,
+        11.8,
+        22.7,
+        20.2,
+        25.9,
+        22.7,
+        16.2,
+        26.7,
+        12,
+        19.6,
+        9.3,
+        18.1,
+        9.1,
+        10.9,
+        11.6,
+        18.9,
+        15.8,
+        7.4
+      ],
+      "agent_ready_from": "server",
+      "pod_ready_seconds_stats": {
+        "N": 20,
+        "Min": 1.76,
+        "P50": 2.86,
+        "P90": 3.06,
+        "P99": 3.13,
+        "Max": 3.13
+      },
+      "agent_ready_ms_stats": {
+        "N": 20,
+        "Min": 7.4,
+        "P50": 16.2,
+        "P90": 23.4,
+        "P99": 26.7,
+        "Max": 26.7
+      }
+    },
+    {
+      "snapshot": true,
+      "server_up": false,
+      "pods": 5,
+      "pod_ready_seconds": [
+        3.32,
+        2.58,
+        1.99,
+        2.95,
+        3.08
+      ],
+      "agent_ready_ms": [
+        24.1,
+        96.6,
+        21.1,
+        14.1,
+        8
+      ],
+      "agent_ready_from": "snapshot",
+      "pod_ready_seconds_stats": {
+        "N": 5,
+        "Min": 1.99,
+        "P50": 2.95,
+        "P90": 3.32,
+        "P99": 3.32,
+        "Max": 3.32
+      },
+      "agent_ready_ms_stats": {
+        "N": 5,
+        "Min": 8,
+        "P50": 21.1,
+        "P90": 96.6,
+        "P99": 96.6,
+        "Max": 96.6
+      }
+    },
+    {
+      "snapshot": false,
+      "server_up": false,
+      "pods": 1,
+      "not_ready": "the pod was not Ready 60 seconds after it was created"
+    }
+  ]
+}
