@@ -236,7 +236,9 @@ func (f *fixture) startAgents(n int, interval time.Duration, healthy func(pod, v
 					http.Error(w, "cannot work with this config", http.StatusInternalServerError)
 				}
 			}))
-			f.t.Cleanup(service.Close)
+			// Close waits for a probe still being answered, so it must come
+			// before the file is closed; cleanups run last-registered first.
+			defer f.t.Cleanup(service.Close)
 			a.Health = service.URL
 		}
 		done := make(chan struct{})
