@@ -165,7 +165,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 
 ## Phase 6: V2 (spec in `version-2.md`)
 
-- [ ] **T21: Portal reads** (M)
+- [x] **T21: Portal reads** (M)
   - Config history with a diff against the version before, and the audit log, in the browser.
   - Accept: both pages show real data from the local stack and refresh without a reload.
   - Verify: `make test`; open the page against `make run`.

@@ -114,7 +114,7 @@ echo "   all $count pods within $(($(date +%s) - start))s of the write"
 echo "   no container restarted"
 
 echo "3. The status page lists every pod at version $newest"
-curl -fsS "$PAGE" | grep -q "flagpole status" || fail "the status page at $PAGE does not load"
+curl -fsS "$PAGE" | grep -q "flagpole portal" || fail "the portal at $PAGE does not load"
 # The Node pods too: step 4 compares their answers with a Go pod's, which
 # only means something once both hold the same version of the flag.
 node_pods=$($K get pods -l app=demo-node -o jsonpath='{.items[*].metadata.name}')

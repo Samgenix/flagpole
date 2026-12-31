@@ -4,9 +4,11 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -43,6 +45,55 @@ type RolloutStatus struct {
 
 type rolloutsResponse struct {
 	Rollouts []RolloutStatus `json:"rollouts"`
+}
+
+type configsResponse struct {
+	Configs []store.ConfigState `json:"configs"`
+}
+
+// HistoryEntry is one version of a config, and what it changed.
+type HistoryEntry struct {
+	store.Version
+	Rollout string   `json:"rollout"` // its rollout's state; "" when it went to every pod at once
+	Changed []string `json:"changed"` // against the version before, one line per difference; empty for the first version
+}
+
+type historyResponse struct {
+	Versions []HistoryEntry `json:"versions"` // newest first
+}
+
+// changed says in words how a version differs from the one before it. An
+// object is compared field by field, so a flag with ten rules shows the one
+// field that moved; anything else is shown whole.
+func changed(before, after store.Version) []string {
+	lines := []string{} // not nil, so it is [] in JSON
+	if !bytes.Equal(before.Schema, after.Schema) {
+		lines = append(lines, fmt.Sprintf("schema: %s → %s", before.Schema, after.Schema))
+	}
+	var old, now map[string]json.RawMessage
+	if json.Unmarshal(before.Value, &old) != nil || json.Unmarshal(after.Value, &now) != nil || old == nil || now == nil {
+		// Not two objects. Postgres stores JSON in one normal form, so equal
+		// bytes means equal values.
+		if !bytes.Equal(before.Value, after.Value) {
+			lines = append(lines, fmt.Sprintf("%s → %s", before.Value, after.Value))
+		}
+		return lines
+	}
+	fields := maps.Clone(old)
+	maps.Copy(fields, now)
+	for _, f := range slices.Sorted(maps.Keys(fields)) {
+		was, had := old[f]
+		is, has := now[f]
+		switch {
+		case !had:
+			lines = append(lines, fmt.Sprintf("%s: added %s", f, is))
+		case !has:
+			lines = append(lines, fmt.Sprintf("%s: removed (was %s)", f, was))
+		case !bytes.Equal(was, is):
+			lines = append(lines, fmt.Sprintf("%s: %s → %s", f, was, is))
+		}
+	}
+	return lines
 }
 
 // forPod is where a staged rollout is decided: of the changes after a pod's
@@ -109,8 +160,8 @@ func holding(r store.Rollout, pods []fleet.PodReport) int {
 	return n
 }
 
-// Handler serves the feed, the fleet list, the flag list, the rollout list
-// and /metrics. Feed answers are cached for cacheFor; 0 means every poll
+// Handler serves the feed, the fleet list, the flag list, the rollout list,
+// the config list, a config's history and /metrics. Feed answers are cached for cacheFor; 0 means every poll
 // asks the database. pods is where each poll is recorded.
 func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Handler {
 	mux := http.NewServeMux()
@@ -201,6 +252,38 @@ func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Han
 			return
 		}
 		writeJSON(w, http.StatusOK, flagsResponse{flags})
+	})
+
+	// Every config at its latest version, and whether an emergency override
+	// set it, for the portal.
+	mux.HandleFunc("GET /v1/configs", func(w http.ResponseWriter, r *http.Request) {
+		configs, err := s.Configs(r.Context())
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, configsResponse{configs})
+	})
+
+	// Every version of one config, newest first, each with what it changed.
+	mux.HandleFunc("GET /v1/configs/{tenant}/{key}", func(w http.ResponseWriter, r *http.Request) {
+		history, err := s.History(r.Context(), r.PathValue("tenant"), r.PathValue("key"))
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		if len(history) == 0 {
+			http.Error(w, "no such config", http.StatusNotFound)
+			return
+		}
+		out := make([]HistoryEntry, len(history))
+		for i, c := range history {
+			out[i] = HistoryEntry{c.Version, c.Rollout, []string{}}
+			if i+1 < len(history) {
+				out[i].Changed = changed(history[i+1].Version, c.Version)
+			}
+		}
+		writeJSON(w, http.StatusOK, historyResponse{out})
 	})
 
 	// How many units have been exposed to each variant of each experiment,

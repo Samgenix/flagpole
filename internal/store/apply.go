@@ -185,11 +185,12 @@ func audit(ctx context.Context, db interface {
 	return err
 }
 
-// AuditLog returns a tenant's audit entries, oldest first.
+// AuditLog returns a tenant's audit entries, oldest first; every tenant's
+// when tenant is "".
 func (s *Store) AuditLog(ctx context.Context, tenant string) ([]AuditEntry, error) {
-	// shortcut: returns the whole history of the tenant; add paging when a log grows long.
+	// shortcut: returns the whole history; add paging when a log grows long.
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, at, person, tenant, path, outcome, detail FROM audit_log WHERE tenant = $1 ORDER BY id`, tenant)
+		`SELECT id, at, person, tenant, path, outcome, detail FROM audit_log WHERE $1 = '' OR tenant = $1 ORDER BY id`, tenant)
 	if err != nil {
 		return nil, err
 	}

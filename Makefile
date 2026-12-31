@@ -48,7 +48,7 @@ kind-up:
 	kubectl --context kind-$(CLUSTER) apply -f k8s/ && \
 	if [ -n "$$running" ]; then $(K) rollout restart deployment/server deployment/web deployment/demo deployment/demo-node; fi
 	for d in postgres minio kafka server web demo demo-node; do $(K) rollout status deployment/$$d --timeout=300s || exit 1; done
-	@echo "server: http://127.0.0.1:$(SERVER_PORT)   status page: http://127.0.0.1:$(PAGE_PORT)"
+	@echo "server: http://127.0.0.1:$(SERVER_PORT)   portal: http://127.0.0.1:$(PAGE_PORT)"
 
 kind-smoke:
 	./scripts/kind-smoke.sh

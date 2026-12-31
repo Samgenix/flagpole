@@ -229,3 +229,57 @@ func (s *Store) Flags(ctx context.Context) ([]Version, error) {
 	}
 	return flags, rows.Err()
 }
+
+// ConfigState is a config at its latest version.
+type ConfigState struct {
+	Version
+}
+
+// Configs returns the latest version of every config, sorted by tenant and
+// key. The portal shows it.
+func (s *Store) Configs(ctx context.Context) ([]ConfigState, error) {
+	// shortcut: reads the latest version of every config on each call, like
+	// Flags; cache the answer when there are many configs.
+	rows, err := s.pool.Query(ctx,
+		`SELECT DISTINCT ON (tenant, key) seq, tenant, key, schema, value, author, created_at
+		 FROM versions ORDER BY tenant, key, seq DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	configs := []ConfigState{} // not nil, so it is [] in JSON
+	for rows.Next() {
+		var c ConfigState
+		if err := rows.Scan(&c.Seq, &c.Tenant, &c.Key, (*[]byte)(&c.Schema), (*[]byte)(&c.Value), &c.Author, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		configs = append(configs, c)
+	}
+	return configs, rows.Err()
+}
+
+// History returns every version of one config, newest first, each with the
+// state of its rollout as in Change ("" when it went to every pod at once).
+// A config that does not exist has no versions.
+func (s *Store) History(ctx context.Context, tenant, key string) ([]Change, error) {
+	// shortcut: the whole history at once; page it when configs have hundreds of versions.
+	rows, err := s.pool.Query(ctx,
+		`SELECT v.seq, v.tenant, v.key, v.schema, v.value, v.author, v.created_at, coalesce(r.state, '')
+		 FROM versions v LEFT JOIN rollouts r ON r.seq = v.seq
+		 WHERE v.tenant = $1 AND v.key = $2 ORDER BY v.seq DESC`, tenant, key)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	history := []Change{}
+	for rows.Next() {
+		var c Change
+		if err := rows.Scan(&c.Seq, &c.Tenant, &c.Key, (*[]byte)(&c.Schema), (*[]byte)(&c.Value), &c.Author, &c.CreatedAt, &c.Rollout); err != nil {
+			return nil, err
+		}
+		history = append(history, c)
+	}
+	return history, rows.Err()
+}

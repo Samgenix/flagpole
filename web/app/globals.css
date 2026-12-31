@@ -10,10 +10,16 @@ body {
   margin: 0;
 }
 
+/* Wide enough that the tables with buttons show their buttons without
+   sideways scrolling on a laptop; running text keeps a readable line. */
 main {
-  max-width: 60rem;
+  max-width: 80rem;
   margin: 0 auto;
   padding: 1.5rem 1rem 3rem;
+}
+
+main > p {
+  max-width: 45rem;
 }
 
 h1 {
@@ -45,7 +51,7 @@ caption {
 th,
 td {
   text-align: left;
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 0.6rem;
   border-bottom: 1px solid color-mix(in srgb, CanvasText 20%, Canvas);
   white-space: nowrap;
 }
@@ -63,7 +69,8 @@ tbody th {
    it stay in view. */
 .wrap {
   white-space: normal;
-  min-width: 14rem;
+  min-width: 12rem;
+  overflow-wrap: anywhere; /* JSON has no spaces to break at */
 }
 
 .number {
@@ -91,4 +98,61 @@ progress {
   font-size: 0.875rem;
   color: color-mix(in srgb, CanvasText 70%, Canvas);
   max-width: 45rem;
+}
+
+h3 {
+  font-size: 1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+/* The same ring on everything that takes focus, in the reader's own
+   highlight colour. */
+:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  padding: 0.25rem 0.6rem;
+}
+
+/* Buttons side by side, with room between them for a finger. */
+.buttons {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* A form: each label above its field, the button below. */
+.fields {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
+  max-width: 45rem;
+}
+
+.fields input,
+.fields textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 0.5rem;
+}
+
+textarea,
+code {
+  font-family: ui-monospace, monospace;
+  font-size: 0.875rem;
+}
+
+dialog {
+  max-width: 32rem;
+  border: 1px solid CanvasText;
+  border-radius: 0.25rem;
+}
+
+dialog .buttons {
+  justify-content: flex-end;
+  margin-bottom: 0;
 }

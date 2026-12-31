@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { bearer } from "./token";
 
 export const REFRESH_MS = 2000;
 
 // usePolled fetches url now and again every REFRESH_MS. data is null until
 // the first answer. After a failed request it keeps the last answer and sets
-// failed, until a request works again.
-export function usePolled<T>(url: string): { data: T | null; failed: boolean } {
+// failed, until a request works again. token is sent along when given.
+export function usePolled<T>(url: string, token = ""): { data: T | null; failed: boolean } {
   const [data, setData] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -16,7 +17,7 @@ export function usePolled<T>(url: string): { data: T | null; failed: boolean } {
 
     async function load() {
       try {
-        const res = await fetch(url, { cache: "no-store" });
+        const res = await fetch(url, { cache: "no-store", headers: bearer(token) });
         if (!res.ok) throw new Error(`status ${res.status}`);
         const body: T = await res.json();
         if (stopped) return;
@@ -34,7 +35,7 @@ export function usePolled<T>(url: string): { data: T | null; failed: boolean } {
       stopped = true;
       clearInterval(timer);
     };
-  }, [url]);
+  }, [url, token]);
 
   return { data, failed };
 }
