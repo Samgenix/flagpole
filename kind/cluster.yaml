@@ -1,0 +1,13 @@
+# A one-node Kubernetes cluster inside a Docker container, for local use.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    # Publish two NodePort services on this machine only (127.0.0.1).
+    extraPortMappings:
+      - containerPort: 30080 # the flagpole server
+        hostPort: 18080
+        listenAddress: "127.0.0.1"
+      - containerPort: 30030 # the status page
+        hostPort: 13000
+        listenAddress: "127.0.0.1"

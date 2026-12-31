@@ -1,0 +1,5 @@
+# Named 00- so that `kubectl apply -f k8s/` creates the namespace first.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: flagpole

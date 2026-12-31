@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A read-only status page lists every pod and the version it holds. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -77,3 +77,21 @@ To watch a change spread, run a second agent under another name, then change the
 ```bash
 go run ./cmd/agent -tenants demo -pod second-pod -db second.db -addr 127.0.0.1:8082
 ```
+
+### On a local Kubernetes cluster
+
+This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, the server, the status page and five demo pods. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
+
+```bash
+make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
+make kind-smoke   # change a config and check that every demo pod serves the new value
+make kind-down    # delete the cluster
+```
+
+While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Change the greeting and watch the five rows move to the new version:
+
+```bash
+curl -X PUT 127.0.0.1:18080/v1/configs/demo/greeting -d '{"schema":{"type":"string"},"value":"good evening","author":"me"}'
+```
+
+The manifests are in [`k8s/`](k8s/demo.yaml); `demo.yaml` is the one with the sidecar.

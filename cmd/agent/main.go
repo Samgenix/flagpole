@@ -6,6 +6,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,6 +18,9 @@ import (
 )
 
 func main() {
+	// One JSON object per log line; this also covers every log.Print in the program.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+
 	server := flag.String("server", "http://127.0.0.1:8080", "base URL of the flagpole server")
 	tenants := flag.String("tenants", "", "comma-separated tenants to sync (required)")
 	db := flag.String("db", "flagpole.db", "path of the SQLite file to write")

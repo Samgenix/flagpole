@@ -1,0 +1,57 @@
+# The demo fleet: five pods, each with the demo service and its own agent.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo
+  namespace: flagpole
+spec:
+  replicas: 5
+  selector:
+    matchLabels: { app: demo }
+  template:
+    metadata:
+      labels: { app: demo }
+    spec:
+      # Both containers run as the same user. The agent creates the SQLite
+      # file; the demo must be able to read it and to create the small
+      # shared-memory file SQLite keeps beside a database in write-ahead-log mode.
+      securityContext:
+        runAsUser: 65532
+        runAsNonRoot: true
+      initContainers:
+        # An init container with restartPolicy: Always is a "native sidecar":
+        # Kubernetes starts it first, waits for its startup probe to pass,
+        # only then starts the containers below, and keeps it running beside them.
+        - name: agent
+          image: flagpole-agent:dev
+          restartPolicy: Always
+          args:
+            - "-server=http://server:8080"
+            - "-tenants=demo"
+            - "-db=/flagpole/flagpole.db"
+            - "-addr=0.0.0.0:8081"
+          # /readyz answers 200 after the agent's first successful sync, so
+          # the demo never starts before the file holds the current configs.
+          startupProbe:
+            httpGet: { path: /readyz, port: 8081 }
+            periodSeconds: 1
+            failureThreshold: 60
+          volumeMounts:
+            - { name: flagpole, mountPath: /flagpole }
+      containers:
+        - name: demo
+          image: flagpole-demo:dev
+          args:
+            - "-db=/flagpole/flagpole.db"
+            - "-addr=0.0.0.0:8000"
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet: { path: /, port: 8000 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: flagpole, mountPath: /flagpole }
+      volumes:
+        # One directory per pod, shared by its two containers.
+        - name: flagpole
+          emptyDir: {}

@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: flagpole
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17
+          env:
+            - { name: POSTGRES_USER, value: flagpole }
+            - { name: POSTGRES_DB, value: flagpole }
+            # The same dev default as docker-compose.yml. This database is
+            # reachable only from inside the local cluster.
+            - { name: POSTGRES_PASSWORD, value: flagpole-dev }
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "flagpole", "-d", "flagpole"]
+            periodSeconds: 2
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+      volumes:
+        # shortcut: the data lives and dies with the pod, which is fine for a
+        # demo cluster; use a StatefulSet with a persistent volume to keep it.
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: flagpole
+spec:
+  selector: { app: postgres }
+  ports:
+    - port: 5432

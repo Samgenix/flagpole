@@ -6,7 +6,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/Samgenix/flagpole/client"
@@ -27,6 +29,9 @@ func handler(c *client.Client) http.Handler {
 }
 
 func main() {
+	// One JSON object per log line; this also covers every log.Print in the program.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+
 	db := flag.String("db", "flagpole.db", "path of the SQLite file the agent writes")
 	addr := flag.String("addr", "127.0.0.1:8000", "address to listen on")
 	flag.Parse()

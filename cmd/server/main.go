@@ -6,7 +6,9 @@ import (
 	"context"
 	"flag"
 	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/Samgenix/flagpole/internal/api"
@@ -14,6 +16,9 @@ import (
 )
 
 func main() {
+	// One JSON object per log line; this also covers every log.Print in the program.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
 	flag.Parse()
 

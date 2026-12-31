@@ -38,7 +38,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./internal/api/...`; open the page in the browser during a change.
   - Depends on: T3.
 
-- [ ] **T6: Run on kind with the agent as a sidecar** (M)
+- [x] **T6: Run on kind with the agent as a sidecar** (M)
   - Dockerfiles for server, agent and demo. Manifests for a kind cluster: Postgres, server, status page, and a demo Deployment with the agent as a native sidecar sharing a volume.
   - Accept: `make kind-up` brings everything to Ready. The demo container starts only after its agent is ready. A change reaches every demo pod and shows on the status page.
   - Verify: `make kind-up && make kind-smoke`.
