@@ -162,3 +162,42 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 - [ ] All V1 acceptance criteria in the spec are met.
 - [ ] Samuel can defend each entry in `DECISIONS.md` without notes.
 - [ ] Three resume bullets drafted from measured numbers, for the hub session to add.
+
+## Phase 6: V2 (spec in `version-2.md`)
+
+- [ ] **T21: Portal reads** (M)
+  - Config history with a diff against the version before, and the audit log, in the browser.
+  - Accept: both pages show real data from the local stack and refresh without a reload.
+  - Verify: `make test`; open the page against `make run`.
+  - Depends on: T20.
+
+- [ ] **T22: Portal writes** (M)
+  - Token sign-in kept for the tab only; advance, pause and roll back; emergency override with a required reason, marked in the audit log and on the page.
+  - Accept: each write shows in the audit log under the token's name; a write without a valid token is refused and the page says so; every write asks for confirmation.
+  - Verify: `make test`, plus a browser run of each action.
+  - Depends on: T21.
+
+### Checkpoint G: portal
+- [ ] Tests and CI green; the four V1 tables still work.
+
+- [ ] **T23: Push delivery** (M)
+  - A change stream on the server; an agent flag to use it, with fallback to polling.
+  - Accept: staged rollout, health gate and snapshot tests pass in both modes; `make kind-smoke` passes in both.
+  - Verify: `make test`, `make kind-smoke`.
+  - Depends on: T22.
+
+- [ ] **T24: Push against pull, measured** (S)
+  - The propagation benchmark in both modes at the same fleet sizes; queries per change and open connections.
+  - Accept: JSON and chart in `bench/results/`; README table copied from it.
+  - Verify: `make bench`.
+  - Depends on: T23.
+
+- [ ] **T25: Second local store, measured** (M)
+  - A second store behind the agent's storage code; a benchmark of writes, reads and reading from a second process.
+  - Accept: JSON in `bench/results/`; README states the result, including a negative one.
+  - Verify: `make test`, the benchmark command.
+  - Depends on: T24.
+
+### Checkpoint H: V2 complete
+- [ ] All V2 acceptance criteria in `version-2.md` are met.
+- [ ] Samuel has read decisions 15 onward and confirmed or changed each.
