@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file; clients and rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -40,4 +40,22 @@ Then, from a third terminal in the same folder:
 curl -i 127.0.0.1:8081/readyz    # 200 once the first sync has succeeded
 curl 127.0.0.1:8081/status       # cursor, time of the last successful sync, last error
 sqlite3 flagpole.db 'SELECT tenant, key, value FROM configs'
+```
+
+The Go client library in [`client/`](client/client.go) reads that file for a service. The demo service answers with the `greeting` config of the `demo` tenant, or `hello` when it is not set. Stop the agent above and start it for the demo's tenant, then start the demo:
+
+```bash
+go run ./cmd/agent -tenants demo
+```
+
+```bash
+go run ./cmd/demo
+```
+
+Change the config and ask the demo again. The new greeting arrives after the agent's next poll, with no restart:
+
+```bash
+curl 127.0.0.1:8000
+curl -X PUT 127.0.0.1:8080/v1/configs/demo/greeting -d '{"schema":{"type":"string"},"value":"good morning","author":"me"}'
+curl 127.0.0.1:8000    # repeat for about 10 seconds
 ```

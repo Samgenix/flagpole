@@ -26,7 +26,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./internal/agent/...`, including a test that stops the server mid-run.
   - Depends on: T2.
 
-- [ ] **T4: Go client and demo service** (S)
+- [x] **T4: Go client and demo service** (S)
   - Client library reads the SQLite file, keeps an in-memory cache and refreshes when the file changes. Typed getters take a default. A demo HTTP service returns a greeting taken from a config.
   - Accept: a missing config returns the caller's default. Changing the config changes the demo's response without a restart.
   - Verify: `go test ./client/...`; in Compose, `curl` the demo before and after a change.
