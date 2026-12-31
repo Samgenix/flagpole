@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Samgenix/flagpole/internal/api"
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
@@ -120,7 +121,7 @@ func TestApplyKeepsLatestVersionAndCursor(t *testing.T) {
 
 func TestFetchReturnsVersionsAfterCursor(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(api.Handler(s, 0))
+	srv := httptest.NewServer(api.Handler(s, fleet.New(), 0))
 	defer srv.Close()
 
 	put(t, s, "checkout", "timeout_ms", "100")
@@ -150,7 +151,7 @@ func TestFetchReturnsVersionsAfterCursor(t *testing.T) {
 }
 
 func TestFetchReportsFailure(t *testing.T) {
-	srv := httptest.NewServer(api.Handler(storetest.Open(t), 0))
+	srv := httptest.NewServer(api.Handler(storetest.Open(t), fleet.New(), 0))
 
 	// The server refuses a request without tenants.
 	if _, _, err := Fetch(ctx, srv.URL, "", nil, 0); err == nil || !strings.Contains(err.Error(), "400") {

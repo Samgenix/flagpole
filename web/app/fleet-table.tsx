@@ -6,7 +6,7 @@ import { REFRESH_MS, usePolled } from "./use-polled";
 type Pod = {
   pod: string;
   tenants: string[];
-  cursor: number; // the last config version the pod has stored
+  cursor: number; // the last change the pod has stored: a config version or a rollout step
   last_seen: string; // when its latest poll reached the server
   stale: boolean; // the server has not heard from it for several polls
 };
@@ -64,10 +64,12 @@ export default function FleetTable() {
       )}
 
       <p className="note">
-        Version is the sequence number of the newest config version the pod has
-        stored. A pod is stale after 30 seconds without a poll and leaves the
-        list after 10 minutes. The table refreshes every {REFRESH_MS / 1000}{" "}
-        seconds.
+        Version is the sequence number of the newest change the pod has stored:
+        a config version, or a step of a staged rollout the pod is part of.
+        While a change is rolling out, the pods outside its stage stay at the
+        older number. A pod is stale after 30 seconds without a poll and leaves
+        the list after 10 minutes. The table refreshes every{" "}
+        {REFRESH_MS / 1000} seconds.
       </p>
     </section>
   );

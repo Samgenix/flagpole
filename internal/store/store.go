@@ -120,43 +120,70 @@ func insertVersion(ctx context.Context, tx pgx.Tx, v *Version) error {
 	).Scan(&v.Seq, &v.CreatedAt)
 }
 
-// Changes returns every version of the given tenants' configs with a sequence
-// number above after, oldest first, and the cursor to pass next time: the last
-// sequence number returned, or after itself when nothing changed.
-func (s *Store) Changes(ctx context.Context, tenants []string, after int64) ([]Version, int64, error) {
+// Change is one row of the feed before it is decided for a pod: a version,
+// and where its rollout stands if it is going out in stages.
+type Change struct {
+	Version
+	Rollout string // the rollout's state; "" for a version that went to every pod at once
+	Buckets int    // while the rollout is in progress: pods whose bucket is below this get the version
+	StepSeq int64  // the sequence number of the rollout's latest step; 0 without a rollout
+}
+
+// Changes returns what happened to the given tenants' configs after the
+// cursor, oldest first: every version with a higher sequence number, and
+// every version whose rollout has taken a step since. The answer is the same
+// for every pod that asks with this cursor; which of the versions a pod is
+// given is decided afterwards, per pod, in package api.
+func (s *Store) Changes(ctx context.Context, tenants []string, after int64) ([]Change, error) {
+	// A rollout step has its own sequence number (rollouts.step_seq). A pod
+	// that joins a stage has often moved its cursor past the version itself
+	// (later versions of other configs took it there), so "seq > after"
+	// alone would never show it that version. The step's number does.
 	// shortcut: no page size, so a reader far behind gets everything at once;
-	// add a LIMIT when histories grow (new pods start from a snapshot in T9).
+	// add a LIMIT when histories grow (new pods start from a snapshot).
 	rows, err := s.pool.Query(ctx,
-		`SELECT seq, tenant, key, schema, value, author, created_at
-		 FROM versions WHERE tenant = ANY($1) AND seq > $2 ORDER BY seq`,
+		`SELECT v.seq, v.tenant, v.key, v.schema, v.value, v.author, v.created_at,
+		        coalesce(r.state, ''), coalesce(r.buckets, 0), coalesce(r.step_seq, 0)
+		 FROM versions v LEFT JOIN rollouts r ON r.seq = v.seq
+		 WHERE v.tenant = ANY($1) AND (v.seq > $2 OR r.step_seq > $2)
+		 ORDER BY v.seq`,
 		tenants, after)
 	if err != nil {
-		return nil, after, err
+		return nil, err
 	}
 	defer rows.Close()
 
-	versions := []Version{} // not nil, so it is [] in JSON
+	changes := []Change{}
 	for rows.Next() {
-		var v Version
-		if err := rows.Scan(&v.Seq, &v.Tenant, &v.Key, (*[]byte)(&v.Schema), (*[]byte)(&v.Value), &v.Author, &v.CreatedAt); err != nil {
-			return nil, after, err
+		var c Change
+		if err := rows.Scan(&c.Seq, &c.Tenant, &c.Key, (*[]byte)(&c.Schema), (*[]byte)(&c.Value), &c.Author, &c.CreatedAt,
+			&c.Rollout, &c.Buckets, &c.StepSeq); err != nil {
+			return nil, err
 		}
-		versions = append(versions, v)
-		after = v.Seq
+		changes = append(changes, c)
 	}
-	return versions, after, rows.Err()
+	return changes, rows.Err()
 }
 
-// Snapshot returns the latest version of every config, grouped by tenant, and
-// the newest sequence number of all. Both come from one statement, so they
-// describe the same instant: nothing at or below the cursor is missing.
+// Snapshot returns the latest version of every config that every pod should
+// hold, grouped by tenant, and the cursor to continue from. Both come from
+// one statement, so they describe the same instant: nothing at or below the
+// cursor is missing.
+//
+// A version that is still rolling out is left out: a snapshot is the same
+// file for every pod, and only the feed knows which pods are in the stage.
+// The cursor then stops just before the oldest such version, so a new pod's
+// first poll asks the feed about it.
 func (s *Store) Snapshot(ctx context.Context) (map[string][]Version, int64, error) {
 	// DISTINCT ON keeps the first row of each (tenant, key) group, and the
 	// ORDER BY makes that the one with the highest seq.
 	rows, err := s.pool.Query(ctx,
 		`SELECT DISTINCT ON (tenant, key) seq, tenant, key, schema, value, author, created_at,
-		        (SELECT max(seq) FROM versions)
-		 FROM versions ORDER BY tenant, key, seq DESC`)
+		        coalesce((SELECT min(seq) - 1 FROM rollouts WHERE state IN ('active', 'paused')),
+		                 (SELECT max(seq) FROM versions))
+		 FROM versions v
+		 WHERE NOT EXISTS (SELECT 1 FROM rollouts r WHERE r.seq = v.seq AND r.state IN ('active', 'paused'))
+		 ORDER BY tenant, key, seq DESC`)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
@@ -42,7 +43,7 @@ func changes(t *testing.T, base, query string) changesResponse {
 
 func TestChanges(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(Handler(s, 0))
+	srv := httptest.NewServer(Handler(s, fleet.New(), 0))
 	defer srv.Close()
 
 	put(t, s, "checkout", "timeout_ms", "100")
@@ -67,7 +68,7 @@ func TestChanges(t *testing.T) {
 }
 
 func TestBadRequests(t *testing.T) {
-	srv := httptest.NewServer(Handler(storetest.Open(t), 0))
+	srv := httptest.NewServer(Handler(storetest.Open(t), fleet.New(), 0))
 	defer srv.Close()
 
 	for _, query := range []string{"", "tenants=checkout&after=abc", "tenants=checkout&after=-1"} {

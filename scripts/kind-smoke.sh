@@ -7,7 +7,9 @@
 #      the rollout just applied;
 #   4. the Go and the Node demo services give each user the same flag answer
 #      and the same experiment variant;
-#   5. with the server scaled to zero, a new demo pod still starts from the
+#   5. a staged change reaches only the pods in its first stage, and a
+#      rollback returns every pod to the value from before;
+#   6. with the server scaled to zero, a new demo pod still starts from the
 #      snapshot and serves the new value.
 # Exits non-zero at the first check that fails.
 set -euo pipefail
@@ -84,12 +86,16 @@ printf 'schema:\n  type: flag\nvalue:\n  rollout: %s\n  rules:\n    - attribute:
 printf 'schema:\n  type: experiment\nvalue:\n  variants:\n    - name: blue\n      weight: 50\n    - name: green\n      weight: 50\n' >"$dir/demo/button_color.yaml"
 
 stranger=$($K exec deploy/server -- /app -new-token kind-smoke-stranger 2>/dev/null)
-if FLAGPOLE_TOKEN=$stranger go run ./cmd/flagpole apply -server "$SERVER" "$dir" >/dev/null 2>&1; then
+if FLAGPOLE_TOKEN=$stranger go run ./cmd/flagpole apply -server "$SERVER" -immediate "$dir" >/dev/null 2>&1; then
   fail "a person who is not an owner of demo was allowed to change it"
 fi
 echo "   a change by a non-owner was refused"
 
-reply=$(FLAGPOLE_TOKEN=$token go run ./cmd/flagpole apply -server "$SERVER" "$dir") ||
+# A rollout left behind by an interrupted run would make the server refuse
+# the change below; undo it. With nothing rolling out this fails, quietly.
+FLAGPOLE_TOKEN=$token go run ./cmd/flagpole rollback -server "$SERVER" demo greeting >/dev/null 2>&1 || true
+# -immediate: to every pod at once. Step 5 applies a change in stages.
+reply=$(FLAGPOLE_TOKEN=$token go run ./cmd/flagpole apply -server "$SERVER" -immediate "$dir") ||
   fail "flagpole apply was refused (is demo owned by someone other than kind-smoke?)"
 seq=$(sed -nE 's/.*greeting is now version ([0-9]+).*/\1/p' <<<"$reply")
 [ -n "$seq" ] || fail "apply did not report a new version: $reply"
@@ -169,7 +175,47 @@ nodes=$(wc -w <<<"$node_pods" | tr -d ' ')
 echo "   flag new_checkout at $rollout%: 1 Go pod and $nodes Node pods agree on all $users users ($on on, $((users - on)) off)"
 echo "   experiment button_color at 50/50: they agree on all $users users ($blue blue, $((users - blue)) green)"
 
-echo "5. A new pod starts while the server is down"
+echo "5. A staged change reaches the first pods only, and a rollback takes it back"
+staged="$greeting-staged"
+printf 'schema:\n  type: string\nvalue: %s\n' "$staged" >"$dir/demo/greeting.yaml"
+reply=$(FLAGPOLE_TOKEN=$token go run ./cmd/flagpole apply -server "$SERVER" "$dir") || fail "the staged apply was refused"
+grep -q "going to 1% of pods first" <<<"$reply" || fail "the change did not start a rollout: $reply"
+# Hold it at the first stage while the pods are counted.
+FLAGPOLE_TOKEN=$token go run ./cmd/flagpole pause -server "$SERVER" demo greeting >/dev/null || fail "could not pause the rollout"
+all_pods="$pods $node_pods"
+total=$(wc -w <<<"$all_pods" | tr -d ' ')
+# serving VALUE: how many of the Go and Node demo pods answer / with VALUE.
+serving() {
+  local n=0
+  for pod in $all_pods; do
+    [ "$(ask "$pod" /)" = "$1" ] && n=$((n + 1))
+  done
+  echo "$n"
+}
+# The server's own count of pods that have reported holding the new version.
+holding() {
+  curl -fsS "$SERVER/v1/rollouts" | sed -nE 's/^\{"rollouts":\[\{[^}]*"key":"greeting"[^}]*"holding":([0-9]+)\}.*/\1/p'
+}
+start=$(date +%s)
+until [ "$(holding)" -ge 1 ] 2>/dev/null && [ "$(serving "$staged")" = "$(holding)" ]; do
+  [ $(($(date +%s) - start)) -lt 30 ] || fail "30s after the staged apply, $(serving "$staged") pods serve $staged and the server counts '$(holding)'"
+  sleep 1
+done
+new=$(serving "$staged")
+old=$(serving "$greeting")
+[ "$new" -lt "$total" ] && [ $((new + old)) -eq "$total" ] ||
+  fail "at the first stage $new of $total pods serve the new value and $old the old one; want some but not all on the new one, and the rest on the old one"
+echo "   at 1%, widened to reach one pod: $new of $total pods serve $staged, the other $old still serve $greeting"
+
+FLAGPOLE_TOKEN=$token go run ./cmd/flagpole rollback -server "$SERVER" demo greeting >/dev/null || fail "the rollback was refused"
+start=$(date +%s)
+until [ "$(serving "$greeting")" = "$total" ]; do
+  [ $(($(date +%s) - start)) -lt 30 ] || fail "30s after the rollback only $(serving "$greeting") of $total pods serve $greeting"
+  sleep 1
+done
+echo "   after the rollback all $total pods serve $greeting again, within $(($(date +%s) - start))s"
+
+echo "6. A new pod starts while the server is down"
 # The snapshot is read the way an agent reads it: a plain GET, here through
 # the API server's proxy to the MinIO pod. grep -a: the file is gzip, read as text after gunzip.
 minio=$($K get pods -l app=minio -o jsonpath='{.items[0].metadata.name}')

@@ -31,6 +31,9 @@ type tenant struct {
 	Name    string            `json:"-"`
 	Owners  []string          `json:"owners"`
 	Configs map[string]config `json:"configs"` // by key
+	// Immediate is not read from the directory: apply sets it from its
+	// -immediate flag, to send the changes to all pods at once.
+	Immediate bool `json:"immediate,omitempty"`
 }
 
 type config struct {

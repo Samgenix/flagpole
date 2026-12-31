@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Samgenix/flagpole/internal/api"
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
 
@@ -95,7 +96,7 @@ func (r *running) eventually(t *testing.T, within time.Duration, what string, ok
 
 func TestRunDeliversAChangeWithinOnePoll(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(api.Handler(s, 0))
+	srv := httptest.NewServer(api.Handler(s, fleet.New(), 0))
 	defer srv.Close()
 
 	r := startAgent(t, srv.URL, testInterval)
@@ -119,7 +120,7 @@ func TestRunDeliversAChangeWithinOnePoll(t *testing.T) {
 
 func TestRunSyncsAtOnceAndStopsWhenCancelled(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(api.Handler(s, 0))
+	srv := httptest.NewServer(api.Handler(s, fleet.New(), 0))
 	defer srv.Close()
 	put(t, s, "checkout", "timeout_ms", "100")
 
@@ -150,7 +151,7 @@ func TestRunSurvivesServerOutageAndRecovers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv := &http.Server{Addr: ln.Addr().String(), Handler: api.Handler(s, 0)}
+		srv := &http.Server{Addr: ln.Addr().String(), Handler: api.Handler(s, fleet.New(), 0)}
 		go srv.Serve(ln)
 		return srv
 	}
@@ -202,7 +203,7 @@ func TestRunSurvivesServerOutageAndRecovers(t *testing.T) {
 
 func TestRunReportsItsNewCursorWithoutWaitingAnInterval(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(api.Handler(s, 0))
+	srv := httptest.NewServer(api.Handler(s, fleet.New(), 0))
 	defer srv.Close()
 	v := put(t, s, "checkout", "timeout_ms", "100")
 

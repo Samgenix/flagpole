@@ -44,7 +44,29 @@ CREATE TABLE IF NOT EXISTS audit_log (
     at      timestamptz NOT NULL DEFAULT now(),
     person  text NOT NULL,
     tenant  text NOT NULL,
-    path    text NOT NULL, -- how the change arrived; 'apply' is the only path in V1
+    path    text NOT NULL, -- how the change arrived: 'apply', 'advance', 'pause' or 'rollback'
     outcome text NOT NULL, -- 'accepted' or 'rejected'
     detail  text NOT NULL
 );
+
+-- One row per version that goes, or went, to the pods in stages. A version
+-- with no row here was delivered to every pod at once.
+CREATE TABLE IF NOT EXISTS rollouts (
+    seq        bigint PRIMARY KEY REFERENCES versions (seq), -- the version being rolled out
+    prev_seq   bigint NOT NULL REFERENCES versions (seq),    -- the version it replaces
+    tenant     text NOT NULL,
+    key        text NOT NULL,
+    percent    int  NOT NULL, -- the stage it is at: 1, 10, 50 or 100
+    buckets    int  NOT NULL, -- pods whose bucket (0 to 9999) is below this get the version
+    state      text NOT NULL, -- 'active', 'paused', 'done' or 'rolled_back'
+    -- Taken from version_seq at every change to this row, so that the feed's
+    -- cursor orders rollout steps and versions together.
+    step_seq   bigint NOT NULL,
+    detail     text NOT NULL, -- the last thing that happened to it, in words
+    started_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- At most one rollout in progress per config.
+CREATE UNIQUE INDEX IF NOT EXISTS one_rollout_per_config
+    ON rollouts (tenant, key) WHERE state IN ('active', 'paused');

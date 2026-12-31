@@ -7,12 +7,13 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
 
 func TestFlagsListsTheLatestVersionOfEachFlagAndExperiment(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(Handler(s, 0))
+	srv := httptest.NewServer(Handler(s, fleet.New(), 0))
 	defer srv.Close()
 	ctx := context.Background()
 

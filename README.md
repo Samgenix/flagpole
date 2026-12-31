@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) and assign users to experiment variants inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. The status page also lists every flag and experiment with its current state. Staged rollout and exposure events are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) and assign users to experiment variants inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. The status page also lists every flag and experiment with its current state. A change to a config that already has a version goes out in stages: the server hashes each pod's name into a bucket and answers each poll with the version that pod should hold, so 1%, then 10%, 50% and 100% of the pods get it, and an owner can advance, pause or roll back the rollout with one command. Rolling back, to the version before or to any earlier one, writes a new version that copies it. The health gate that advances and rolls back by itself, and exposure events, are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -78,9 +78,11 @@ Change `value` in [`configs/demo/greeting.yaml`](configs/demo/greeting.yaml), ap
 
 ```bash
 curl 127.0.0.1:8000
-go run ./cmd/flagpole apply configs
+go run ./cmd/flagpole apply -immediate configs
 curl 127.0.0.1:8000    # repeat for about 10 seconds
 ```
+
+`-immediate` sends a change to every pod at once. Without it a change to an existing config goes out in stages, which is shown [further down](#staged-rollout); until then the examples use `-immediate`.
 
 A feature flag is a config of type `flag`: a rollout percentage, and rules that decide the flag for users with certain attributes. [`configs/demo/new_checkout.yaml`](configs/demo/new_checkout.yaml) is at 10%, with a rule that turns it on for two countries. The client decides inside the service: it hashes the flag's name and the user ID into one of 10,000 buckets, and the flag is on when the bucket is below the rollout. Nothing is stored per user and nothing is asked over the network, so the same user gets the same answer in every pod. The demo answers `/flag` for a user:
 
@@ -90,7 +92,7 @@ curl '127.0.0.1:8000/flag?user=user-1'               # off: bucket 6742
 curl '127.0.0.1:8000/flag?user=user-1&country=NG'    # on: the rule decides before the rollout
 ```
 
-Change `rollout` to 70, apply, and `user-1` turns on. Raising a rollout only adds users; nobody who had the flag loses it. The expected bucket for known inputs is fixed in [`testvectors/`](testvectors/README.md), which also shows how to check one with `shasum`.
+Change `rollout` to 70, apply with `-immediate`, and `user-1` turns on. Raising a rollout only adds users; nobody who had the flag loses it. The expected bucket for known inputs is fixed in [`testvectors/`](testvectors/README.md), which also shows how to check one with `shasum`.
 
 The TypeScript client in [`client-ts/`](client-ts/src/client.ts) reads the same file from a Node service and decides flags the same way. It needs Node.js 24 or newer and nothing else: SQLite and SHA-256 come with Node, and Node runs the `.ts` files as they are. Its tests read the same `testvectors/vectors.json` as the Go tests. Start the Node demo beside the Go one, on the same file, and ask both:
 
@@ -138,7 +140,7 @@ for user in ada user-1 user-10; do
 done
 ```
 
-`user-10` is in bucket 5812 of this experiment, so it gets `green`. Change the weights to 60 and 40, apply, and it moves to `blue`: the users in buckets 5,000 to 5,999 change variant and nobody else does. [Decision 30](DECISIONS.md) says what that means for an experiment that is already running.
+`user-10` is in bucket 5812 of this experiment, so it gets `green`. Change the weights to 60 and 40, apply with `-immediate`, and it moves to `blue`: the users in buckets 5,000 to 5,999 change variant and nobody else does. [Decision 30](DECISIONS.md) says what that means for an experiment that is already running.
 
 The status page has a second table, "Flags and experiments", with the rollout, rules and weights of each and the version that set them. It refreshes by itself, so the apply above shows there within 2 seconds. The same list is on the server:
 
@@ -146,13 +148,36 @@ The status page has a second table, "Flags and experiments", with the rollout, r
 curl 127.0.0.1:8080/v1/flags
 ```
 
+### Staged rollout
+
+Without `-immediate`, a new version of a config that already has one starts a rollout. The server gives every pod a bucket from 0 to 9,999 by hashing its name, and a stage is a threshold: at 1% the pods in buckets 0 to 99 get the new version, and the others keep the old one. The stages are 1%, 10%, 50% and 100%. With only a few pods the first 1% of the buckets is usually empty, so a stage is widened to reach the pod with the lowest bucket. A config's first version has nothing to replace and goes to every pod at once.
+
+With the two agents from above running (the demo's own and `second-pod`), change the greeting again and apply it in stages:
+
+```bash
+go run ./cmd/flagpole apply configs            # greeting is now version N, going to 1% of pods first
+curl 127.0.0.1:8080/v1/rollouts                # the stage, its threshold, and how many pods hold the version
+curl 127.0.0.1:8081/status 127.0.0.1:8082/status    # only the agent in the stage has moved its cursor to N
+go run ./cmd/flagpole advance demo greeting    # 10%; again for 50% and 100%; once more and the rollout is done
+go run ./cmd/flagpole pause demo greeting      # stays at its stage until someone advances it
+go run ./cmd/flagpole rollback demo greeting   # every pod is back on the value from before, at its next poll
+```
+
+Advancing, pausing and rolling back are each one write on the server, and a pod follows at its next poll: the server decides what each pod gets, so nothing has to be sent to the agents. While a config is rolling out, another change to it is refused. A rollback does not delete anything. It writes a new version that copies the old one, so the history shows the change and its undoing. The same command returns a config to any earlier version:
+
+```bash
+go run ./cmd/flagpole rollback -to 3 demo greeting    # a new version that copies version 3
+```
+
+Each of these is in the audit log with the person who did it. Only an owner of the tenant may do them.
+
 ### On a local Kubernetes cluster
 
 This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, MinIO, the server, the status page, five pods of the Go demo and two of the Node demo. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
 
 ```bash
 make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
-make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag and an experiment, then start a new pod with the server scaled to zero
+make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag and an experiment, apply a change in stages and roll it back, then start a new pod with the server scaled to zero
 make kind-down    # delete the cluster
 ```
 

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Samgenix/flagpole/internal/fleet"
+	"github.com/Samgenix/flagpole/internal/store"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
 
@@ -55,7 +59,7 @@ func TestPollsAtTheSameCursorShareOneDatabaseQuery(t *testing.T) {
 		{"with the cache", time.Minute, 1},
 		{"without the cache", 0, polls},
 	} {
-		srv := httptest.NewServer(Handler(s, tt.cacheFor))
+		srv := httptest.NewServer(Handler(s, fleet.New(), tt.cacheFor))
 		before := s.Queries()
 		bodies := pollTogether(t, srv.URL, polls, "tenants=checkout&after=0")
 		queries := s.Queries() - before
@@ -84,7 +88,7 @@ func TestTheCacheKeyIsTheTenantSetAndTheCursor(t *testing.T) {
 	s := storetest.Open(t)
 	first := put(t, s, "checkout", "timeout_ms", "100")
 	put(t, s, "search", "page_size", "20")
-	srv := httptest.NewServer(Handler(s, time.Minute))
+	srv := httptest.NewServer(Handler(s, fleet.New(), time.Minute))
 	defer srv.Close()
 
 	queriesFor := func(query string) int64 {
@@ -111,10 +115,56 @@ func TestTheCacheKeyIsTheTenantSetAndTheCursor(t *testing.T) {
 	}
 }
 
+// During a staged rollout two pods with the same cursor must get different
+// answers, and still cost one database query between them.
+func TestPodsInAndOutOfAStageShareAQueryButNotAnAnswer(t *testing.T) {
+	ctx := context.Background()
+	s := storetest.Open(t)
+	config := func(value string) map[string]store.Config {
+		return map[string]store.Config{"timeout_ms": {Schema: json.RawMessage(`{"type":"number"}`), Value: json.RawMessage(value)}}
+	}
+	first, _, err := s.Apply(ctx, "checkout", "alice", []string{"alice"}, config("100"), store.Stage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A rollout whose stage is the lower half of the buckets.
+	second, staged, err := s.Apply(ctx, "checkout", "alice", []string{"alice"}, config("200"), store.Stage{Percent: 50, Buckets: 5000})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("staged apply: %v, %d staged", err, len(staged))
+	}
+	in, out := "pod-a", "pod-f" // buckets 1860 and 5880
+	if fleet.Bucket(in) >= 5000 || fleet.Bucket(out) < 5000 {
+		t.Fatalf("buckets: %s = %d, %s = %d; want the first below 5000 and the second not", in, fleet.Bucket(in), out, fleet.Bucket(out))
+	}
+
+	srv := httptest.NewServer(Handler(s, fleet.New(), time.Minute))
+	defer srv.Close()
+	query := fmt.Sprintf("tenants=checkout&after=%d&pod=", first[0].Seq)
+	before := s.Queries()
+	// The pod outside the stage asks first, so its answer is the one a
+	// cache of finished answers would have kept.
+	gotOut := changes(t, srv.URL, query+out)
+	gotIn := changes(t, srv.URL, query+in)
+
+	if n := s.Queries() - before; n != 1 {
+		t.Errorf("two pods at one cursor caused %d database queries, want 1", n)
+	}
+	if len(gotOut.Versions) != 0 || gotOut.Cursor != first[0].Seq {
+		t.Errorf("the pod outside the stage got %+v, want nothing and its cursor unchanged", gotOut)
+	}
+	if len(gotIn.Versions) != 1 || string(gotIn.Versions[0].Value) != "200" || gotIn.Cursor != second[0].Seq {
+		t.Errorf("the pod in the stage got %+v, want the new version and its cursor", gotIn)
+	}
+	// A request that names no pod is in no stage.
+	if got := changes(t, srv.URL, fmt.Sprintf("tenants=checkout&after=%d", first[0].Seq)); len(got.Versions) != 0 {
+		t.Errorf("a request without a pod got %+v, want nothing while the rollout is in progress", got.Versions)
+	}
+}
+
 func TestANewVersionIsDeliveredOnceTheCachedAnswerExpires(t *testing.T) {
 	const window = 300 * time.Millisecond
 	s := storetest.Open(t)
-	srv := httptest.NewServer(Handler(s, window))
+	srv := httptest.NewServer(Handler(s, fleet.New(), window))
 	defer srv.Close()
 
 	// An agent polls and finds nothing; that empty answer is now cached.
@@ -133,7 +183,7 @@ func TestANewVersionIsDeliveredOnceTheCachedAnswerExpires(t *testing.T) {
 
 func TestMetrics(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(Handler(s, time.Minute))
+	srv := httptest.NewServer(Handler(s, fleet.New(), time.Minute))
 	defer srv.Close()
 	for range 3 {
 		changes(t, srv.URL, "tenants=checkout&after=0")

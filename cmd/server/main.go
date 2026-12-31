@@ -14,6 +14,7 @@ import (
 
 	"github.com/Samgenix/flagpole/internal/api"
 	"github.com/Samgenix/flagpole/internal/control"
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/snapshot"
 	"github.com/Samgenix/flagpole/internal/store"
 )
@@ -54,11 +55,14 @@ func main() {
 
 	// Two packages, one server: control decides and records writes, api
 	// serves the reads that agents and the status page make.
+	// Both read the same list of pods: api records each poll in it, and
+	// control measures a rollout's stage against it.
 	mux := http.NewServeMux()
-	writes := control.Handler(s)
+	pods := fleet.New()
+	writes := control.Handler(s, pods)
 	mux.Handle("/v1/tenants/", writes)
 	mux.Handle("/v1/audit", writes)
-	mux.Handle("/", api.Handler(s, *feedCache))
+	mux.Handle("/", api.Handler(s, pods, *feedCache))
 
 	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	log.Printf("listening on %s", *addr)

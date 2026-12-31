@@ -104,7 +104,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 
 ## Phase 3: Staged rollout
 
-- [ ] **T14: Staged rollout decided by the server** (M) — **STUDY**
+- [x] **T14: Staged rollout decided by the server** (M) — **STUDY**
   - A new version starts a rollout at a percentage. The server hashes each pod ID and returns the new version only to pods under the percentage. The CLI can advance, pause and roll back.
   - Accept: at 10%, about 10% of pods hold the new version and the rest hold the old one. Advancing only ever adds pods. A rollback returns every pod to the old version within one poll.
   - Verify: `go test ./internal/control/...`; on kind with 20 demo pods.

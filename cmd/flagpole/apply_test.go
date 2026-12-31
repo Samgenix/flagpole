@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Samgenix/flagpole/internal/control"
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
 
@@ -25,7 +26,7 @@ func runApply(t *testing.T, url, token, dir string) (code int, stdout, stderr st
 func TestApply(t *testing.T) {
 	ctx := context.Background()
 	s := storetest.Open(t)
-	srv := httptest.NewServer(control.Handler(s))
+	srv := httptest.NewServer(control.Handler(s, fleet.New()))
 	defer srv.Close()
 	// testdata/good has one tenant, checkout, owned by alice.
 	alice, err := control.NewToken(ctx, s, "alice")
@@ -37,7 +38,7 @@ func TestApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored := func() int {
-		vs, _, err := s.Changes(ctx, []string{"checkout"}, 0)
+		vs, err := s.Changes(ctx, []string{"checkout"}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

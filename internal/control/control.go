@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/schema"
 	"github.com/Samgenix/flagpole/internal/store"
 )
@@ -26,10 +27,13 @@ import (
 type applyRequest struct {
 	Owners  []string                `json:"owners"`
 	Configs map[string]store.Config `json:"configs"` // by key
+	// Immediate sends every change to all pods at once, with no stages.
+	Immediate bool `json:"immediate"`
 }
 
 type applyResponse struct {
 	Applied   []store.Version `json:"applied"`   // the versions this request created
+	Staged    []int64         `json:"staged"`    // those of them that go to the pods in stages
 	Unchanged int             `json:"unchanged"` // configs already at the submitted value
 }
 
@@ -78,7 +82,9 @@ func authenticate(r *http.Request, s *store.Store) (string, error) {
 	return person, nil
 }
 
-func Handler(s *store.Store) http.Handler {
+// Handler serves the writes. pods is the list of pods that poll the server:
+// a rollout's stage is measured against the pods that are there.
+func Handler(s *store.Store, pods *fleet.Fleet) http.Handler {
 	mux := http.NewServeMux()
 
 	// requirePerson answers 401 and returns "" unless the request has a valid token.
@@ -110,7 +116,7 @@ func Handler(s *store.Store) http.Handler {
 		// From here on the person and tenant are known, so every refusal is
 		// written to the audit log.
 		reject := func(status int, reason string) {
-			if err := s.RecordRejection(r.Context(), person, tenant, reason); err != nil {
+			if err := s.RecordRejection(r.Context(), person, tenant, "apply", reason); err != nil {
 				serverError(w, err)
 				return
 			}
@@ -129,16 +135,32 @@ func Handler(s *store.Store) http.Handler {
 			return
 		}
 
-		applied, err := s.Apply(r.Context(), tenant, person, req.Owners, req.Configs)
+		// A change starts at the first stage unless the request says not to.
+		var first store.Stage
+		if !req.Immediate {
+			first = store.Stage{Percent: Stages[0], Buckets: stageBuckets(Stages[0], 0, pods.Live(tenant))}
+		}
+		applied, staged, err := s.Apply(r.Context(), tenant, person, req.Owners, req.Configs, first)
 		if errors.Is(err, store.ErrNotOwner) {
 			reject(http.StatusForbidden, person+" is not an owner of "+tenant)
+			return
+		}
+		if errors.Is(err, store.ErrRolloutInProgress) {
+			reject(http.StatusConflict, err.Error())
 			return
 		}
 		if err != nil {
 			serverError(w, err)
 			return
 		}
-		writeJSON(w, applyResponse{applied, len(req.Configs) - len(applied)})
+		writeJSON(w, applyResponse{applied, staged, len(req.Configs) - len(applied)})
+	})
+
+	// Advance, pause or roll back one config's rollout.
+	mux.HandleFunc("POST /v1/tenants/{tenant}/configs/{key}/{action}", func(w http.ResponseWriter, r *http.Request) {
+		if person := requirePerson(w, r); person != "" {
+			rolloutAction(w, r, s, pods, person)
+		}
 	})
 
 	mux.HandleFunc("GET /v1/audit", func(w http.ResponseWriter, r *http.Request) {

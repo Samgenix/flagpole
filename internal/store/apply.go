@@ -35,32 +35,50 @@ type AuditEntry struct {
 // ErrNotOwner is returned by Apply when the person may not change the tenant.
 var ErrNotOwner = errors.New("not an owner of this tenant")
 
+// ErrRolloutInProgress is returned by Apply for a change to a config whose
+// last change is still rolling out.
+var ErrRolloutInProgress = errors.New("a rollout of this config is in progress; advance it to the end or roll it back first")
+
+// Stage is how far a rollout has got: its percentage, and the bucket
+// threshold that stands for it. Pods whose bucket is below Buckets get the
+// new version. The zero Stage means "no stages".
+type Stage struct {
+	Percent int
+	Buckets int
+}
+
 // Apply makes a tenant match what its directory says, as one transaction:
 // either all of it happens or none. It checks that person is an owner, stores
 // the owners list, and writes a new version of each config whose schema or
 // value differs from its latest version. It returns the versions it wrote;
 // applying the same content again writes none. The caller has already checked
 // every name and every value against its schema.
-func (s *Store) Apply(ctx context.Context, tenant, person string, owners []string, configs map[string]Config) ([]Version, error) {
+//
+// A new version of a config that already had one starts a rollout at first,
+// and is delivered only to the pods in that stage; staged lists those
+// versions. The first version of a config replaces nothing, so there is
+// nothing to protect or to go back to, and it goes to every pod at once.
+// The zero Stage delivers every version at once.
+func (s *Store) Apply(ctx context.Context, tenant, person string, owners []string, configs map[string]Config, first Stage) (applied []Version, staged []int64, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer tx.Rollback(ctx) // does nothing after a successful Commit
 
 	// The same lock as Put, taken first: versions stay in commit order, and
 	// two applies to one tenant cannot both read the old owners.
 	if _, err := tx.Exec(ctx, `LOCK TABLE versions IN EXCLUSIVE MODE`); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	rows, err := tx.Query(ctx, `SELECT person FROM owners WHERE tenant = $1 ORDER BY person`, tenant)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	current, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The stored owners decide, not the list in the request: otherwise anyone
 	// could add their own name and apply. Only a tenant nobody owns yet
@@ -70,73 +88,100 @@ func (s *Store) Apply(ctx context.Context, tenant, person string, owners []strin
 		allowed = owners
 	}
 	if !slices.Contains(allowed, person) {
-		return nil, ErrNotOwner
+		return nil, nil, ErrNotOwner
 	}
 
 	var detail []string // what changed, for the audit log
 	wanted := slices.Sorted(slices.Values(owners))
 	if !slices.Equal(current, wanted) {
 		if _, err := tx.Exec(ctx, `INSERT INTO tenants (name) VALUES ($1) ON CONFLICT DO NOTHING`, tenant); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM owners WHERE tenant = $1`, tenant); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, o := range wanted {
 			if _, err := tx.Exec(ctx, `INSERT INTO owners (tenant, person) VALUES ($1, $2)`, tenant, o); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		detail = append(detail, "owners: "+strings.Join(wanted, ", "))
 	}
 
-	applied := []Version{}                                  // not nil, so it is [] in JSON
+	applied, staged = []Version{}, []int64{}                // not nil, so they are [] in JSON
 	for _, key := range slices.Sorted(maps.Keys(configs)) { // sorted, so version numbers follow key order
 		c := configs[key]
 		// jsonb equality ignores key order and spacing, so only a real
 		// difference counts as a change.
 		var same bool
+		var prev int64 // the config's latest version; stays 0 for a new config
 		err := tx.QueryRow(ctx,
-			`SELECT schema = $3::jsonb AND value = $4::jsonb FROM versions
+			`SELECT seq, schema = $3::jsonb AND value = $4::jsonb FROM versions
 			 WHERE tenant = $1 AND key = $2 ORDER BY seq DESC LIMIT 1`,
-			tenant, key, []byte(c.Schema), []byte(c.Value)).Scan(&same)
+			tenant, key, []byte(c.Schema), []byte(c.Value)).Scan(&prev, &same)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) { // no rows: the config is new
-			return nil, err
+			return nil, nil, err
 		}
 		if same {
 			continue
 		}
+		// One rollout per config at a time: a second one on top would have
+		// to be ordered against the first, and rolling the first back would
+		// silently undo the second.
+		var busy bool
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM rollouts WHERE tenant = $1 AND key = $2 AND state IN ('active', 'paused'))`,
+			tenant, key).Scan(&busy); err != nil {
+			return nil, nil, err
+		}
+		if busy {
+			return nil, nil, fmt.Errorf("config %q: %w", key, ErrRolloutInProgress)
+		}
 		v := Version{Tenant: tenant, Key: key, Schema: c.Schema, Value: c.Value, Author: person}
 		if err := insertVersion(ctx, tx, &v); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		applied = append(applied, v)
-		detail = append(detail, fmt.Sprintf("%s: version %d", key, v.Seq))
+		if prev == 0 || first == (Stage{}) {
+			detail = append(detail, fmt.Sprintf("%s: version %d", key, v.Seq))
+			continue
+		}
+		// The rollout's first step is the version itself, so its step
+		// number is the version's own sequence number.
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO rollouts (seq, prev_seq, tenant, key, percent, buckets, state, step_seq, detail)
+			 VALUES ($1, $2, $3, $4, $5, $6, 'active', $1, $7)`,
+			v.Seq, prev, tenant, key, first.Percent, first.Buckets, "started by "+person); err != nil {
+			return nil, nil, err
+		}
+		staged = append(staged, v.Seq)
+		detail = append(detail, fmt.Sprintf("%s: version %d, rolling out from %d%% of pods", key, v.Seq, first.Percent))
 	}
 
 	// The audit row commits with the change it describes. An apply that
 	// changed nothing is not a change and is not logged.
 	if len(detail) > 0 {
-		if err := audit(ctx, tx, person, tenant, "accepted", strings.Join(detail, "; ")); err != nil {
-			return nil, err
+		if err := audit(ctx, tx, person, tenant, "apply", "accepted", strings.Join(detail, "; ")); err != nil {
+			return nil, nil, err
 		}
 	}
-	return applied, tx.Commit(ctx)
+	return applied, staged, tx.Commit(ctx)
 }
 
-// RecordRejection adds a rejected change to the audit log.
-func (s *Store) RecordRejection(ctx context.Context, person, tenant, reason string) error {
-	return audit(ctx, s.pool, person, tenant, "rejected", reason)
+// RecordRejection adds a rejected change to the audit log. path is how it
+// arrived: "apply", "advance", "pause" or "rollback".
+func (s *Store) RecordRejection(ctx context.Context, person, tenant, path, reason string) error {
+	return audit(ctx, s.pool, person, tenant, path, "rejected", reason)
 }
 
 // audit inserts one audit row. db is the pool, or a transaction when the row
 // must commit together with a change.
 func audit(ctx context.Context, db interface {
 	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
-}, person, tenant, outcome, detail string) error {
+}, person, tenant, path, outcome, detail string) error {
 	_, err := db.Exec(ctx,
-		`INSERT INTO audit_log (person, tenant, path, outcome, detail) VALUES ($1, $2, 'apply', $3, $4)`,
-		person, tenant, outcome, detail)
+		`INSERT INTO audit_log (person, tenant, path, outcome, detail) VALUES ($1, $2, $3, $4, $5)`,
+		person, tenant, path, outcome, detail)
 	return err
 }
 

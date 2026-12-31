@@ -30,7 +30,7 @@ func TestPutTwiceMakesTwoVersions(t *testing.T) {
 	first := put(t, s, "checkout", "timeout_ms", "100")
 	second := put(t, s, "checkout", "timeout_ms", "200")
 
-	got, cursor, err := s.Changes(ctx, []string{"checkout"}, 0)
+	got, err := s.Changes(ctx, []string{"checkout"}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,9 +43,6 @@ func TestPutTwiceMakesTwoVersions(t *testing.T) {
 	if string(got[0].Value) != "100" || string(got[1].Value) != "200" {
 		t.Fatalf("the first version was changed: %s, %s", got[0].Value, got[1].Value)
 	}
-	if cursor != second.Seq {
-		t.Fatalf("cursor = %d, want %d", cursor, second.Seq)
-	}
 }
 
 func TestChangesReturnsOnlyVersionsAfterTheCursor(t *testing.T) {
@@ -54,7 +51,7 @@ func TestChangesReturnsOnlyVersionsAfterTheCursor(t *testing.T) {
 	put(t, s, "search", "other_tenant", "1")
 	b := put(t, s, "checkout", "b", "2")
 
-	got, cursor, err := s.Changes(ctx, []string{"checkout"}, a.Seq)
+	got, err := s.Changes(ctx, []string{"checkout"}, a.Seq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,13 +59,13 @@ func TestChangesReturnsOnlyVersionsAfterTheCursor(t *testing.T) {
 		t.Fatalf("got %+v, want only version %d", got, b.Seq)
 	}
 
-	// Nothing new: an empty answer, and the cursor stays where it was.
-	got, again, err := s.Changes(ctx, []string{"checkout"}, cursor)
+	// Nothing new after the last version: an empty answer.
+	got, err = s.Changes(ctx, []string{"checkout"}, b.Seq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 0 || again != cursor {
-		t.Fatalf("got %d versions and cursor %d, want 0 and %d", len(got), again, cursor)
+	if len(got) != 0 {
+		t.Fatalf("got %d versions after the newest one, want 0", len(got))
 	}
 }
 
@@ -105,14 +102,14 @@ func TestConcurrentWritersNothingMissedNothingRepeated(t *testing.T) {
 	var seen []int64
 	var cursor int64
 	poll := func() {
-		got, next, err := s.Changes(ctx, []string{"checkout"}, cursor)
+		got, err := s.Changes(ctx, []string{"checkout"}, cursor)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, v := range got {
 			seen = append(seen, v.Seq)
+			cursor = v.Seq // the last one seen, as an agent's cursor is
 		}
-		cursor = next
 	}
 	for polling := true; polling; {
 		select {
@@ -130,5 +127,64 @@ func TestConcurrentWritersNothingMissedNothingRepeated(t *testing.T) {
 	}
 	if len(seen) != len(written) {
 		t.Fatalf("reader saw %d versions, writers committed %d: some were missed", len(seen), len(written))
+	}
+}
+
+// apply writes checkout/timeout_ms through Apply, the path a real change takes.
+func apply(t *testing.T, s *store.Store, value string, first store.Stage) store.Version {
+	t.Helper()
+	applied, _, err := s.Apply(ctx, "checkout", "alice", []string{"alice"},
+		map[string]store.Config{"timeout_ms": {Schema: number, Value: json.RawMessage(value)}}, first)
+	if err != nil || len(applied) != 1 {
+		t.Fatalf("apply %s: %d versions, %v", value, len(applied), err)
+	}
+	return applied[0]
+}
+
+// A snapshot is one file for every pod, so it must not hold a version that
+// only some pods should have.
+func TestASnapshotLeavesOutAVersionThatIsStillRollingOut(t *testing.T) {
+	s := storetest.Open(t)
+	old := apply(t, s, "250", store.Stage{})
+	rolling := apply(t, s, "300", store.Stage{Percent: 1, Buckets: 100})
+	other := put(t, s, "checkout", "retries", "3") // an unrelated config, written later
+
+	snapshot := func() (timeout int64, cursor int64) {
+		t.Helper()
+		byTenant, cursor, err := s.Snapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(byTenant["checkout"]) != 2 {
+			t.Fatalf("snapshot holds %d configs of checkout, want 2", len(byTenant["checkout"]))
+		}
+		for _, v := range byTenant["checkout"] {
+			if v.Key == "timeout_ms" {
+				timeout = v.Seq
+			}
+		}
+		return timeout, cursor
+	}
+
+	// Mid-rollout: the old version, and a cursor just before the new one, so
+	// that a pod started from this file asks the feed about it.
+	if got, cursor := snapshot(); got != old.Seq || cursor != rolling.Seq-1 {
+		t.Fatalf("mid-rollout: snapshot holds version %d with cursor %d, want the old version %d and cursor %d", got, cursor, old.Seq, rolling.Seq-1)
+	}
+
+	r, err := s.Rollout(ctx, "checkout", "timeout_ms")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Step(ctx, r, store.Stage{Percent: 100, Buckets: 10000}, store.Done, "alice", "advance"); err != nil {
+		t.Fatal(err)
+	}
+	if got, cursor := snapshot(); got != rolling.Seq || cursor != other.Seq {
+		t.Fatalf("after the rollout: snapshot holds version %d with cursor %d, want the new version %d and cursor %d", got, cursor, rolling.Seq, other.Seq)
+	}
+
+	// The same step written twice from one reading changes the rollout once.
+	if err := s.Step(ctx, r, store.Stage{Percent: 100, Buckets: 10000}, store.Done, "alice", "advance"); err != store.ErrRolloutChanged {
+		t.Errorf("a second step from a stale reading: %v, want ErrRolloutChanged", err)
 	}
 }

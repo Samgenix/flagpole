@@ -1,5 +1,6 @@
 // Package api is the data plane's HTTP interface: reading the change feed,
-// listing the pods that poll it, listing the flags, and a few counters. Writes go through package control.
+// listing the pods that poll it, the flags and the rollouts, and a few
+// counters. Writes go through package control.
 package api
 
 import (
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store"
 )
 
@@ -25,16 +27,90 @@ type flagsResponse struct {
 }
 
 type fleetResponse struct {
-	Pods []PodReport `json:"pods"`
+	Pods []fleet.PodReport `json:"pods"`
 }
 
-// Handler serves the feed, the fleet list, the flag list and /metrics. Feed answers are
-// cached for cacheFor; 0 means every poll asks the database.
-func Handler(s *store.Store, cacheFor time.Duration) http.Handler {
+// RolloutStatus is one rollout and how far the pods have followed it.
+type RolloutStatus struct {
+	store.Rollout
+	Pods    int `json:"pods"`    // live pods that subscribe to the rollout's tenant
+	Holding int `json:"holding"` // how many of them hold the rollout's version
+}
+
+type rolloutsResponse struct {
+	Rollouts []RolloutStatus `json:"rollouts"`
+}
+
+// forPod is where a staged rollout is decided: of the changes after a pod's
+// cursor, it returns the versions this pod should be given, and the pod's
+// next cursor. bucket is the pod's bucket (fleet.Bucket).
+//
+// The changes are the same for every pod at that cursor, so they can be
+// cached and shared. The decision is not shared: it is made here, for each
+// request, after the cache.
+func forPod(changes []store.Change, bucket int, after int64) ([]store.Version, int64) {
+	versions := []store.Version{} // not nil, so it is [] in JSON
+	cursor := after
+	for _, c := range changes {
+		switch c.Rollout {
+		case "", store.Done:
+			// Never staged, or its rollout reached every pod: for everyone.
+		case store.RolledBack:
+			// Withdrawn. No pod gets it any more; the version that copies
+			// the old value is a later row, and that one is for everyone.
+			continue
+		default:
+			// Active or paused: only for the pods in the stage. The others
+			// keep the version they have, and their cursor stays where it
+			// is, so the fleet list shows them at the older number.
+			if bucket >= c.Buckets {
+				continue
+			}
+		}
+		versions = append(versions, c.Version)
+		// A step of the rollout counts as a change too (see store.Changes).
+		// Moving the cursor past it means this pod has heard of that step,
+		// so the pod is not sent the version again at every poll.
+		cursor = max(cursor, c.Seq, c.StepSeq)
+	}
+	return versions, cursor
+}
+
+// holding counts the pods that hold a rollout's version, from what each pod
+// last reported.
+func holding(r store.Rollout, pods []fleet.PodReport) int {
+	n := 0
+	for _, p := range pods {
+		inStage := fleet.Bucket(p.Pod) < r.Buckets
+		switch r.State {
+		case store.Done:
+			// Everyone who has polled since the last step.
+			if p.Cursor >= r.StepSeq {
+				n++
+			}
+		case store.RolledBack:
+			// The pods that were in the stage and have not yet reported
+			// taking the copy of the old version.
+			if inStage && p.Cursor < r.StepSeq {
+				n++
+			}
+		default:
+			// In the stage, and it has reported a cursor at or past the
+			// latest step: forPod gave it the version on the way there.
+			if inStage && p.Cursor >= r.StepSeq {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// Handler serves the feed, the fleet list, the flag list, the rollout list
+// and /metrics. Feed answers are cached for cacheFor; 0 means every poll
+// asks the database. pods is where each poll is recorded.
+func Handler(s *store.Store, pods *fleet.Fleet, cacheFor time.Duration) http.Handler {
 	mux := http.NewServeMux()
 	cache := &feedCache{keepFor: cacheFor, entries: map[string]cachedAnswer{}}
-	// Agents poll every 10 seconds, so 30 seconds of silence is three missed polls.
-	pods := &fleet{staleAfter: 30 * time.Second, forgetAfter: 10 * time.Minute, pods: map[string]PodReport{}}
 
 	mux.HandleFunc("GET /v1/changes", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -52,31 +128,33 @@ func Handler(s *store.Store, cacheFor time.Duration) http.Handler {
 		}
 		tenants := strings.Split(q.Get("tenants"), ",")
 		// An agent names its pod; "after" is the cursor it holds. A request
-		// without a pod ID (a person with curl) is served but not listed.
+		// without a pod ID (a person with curl) is served but not listed,
+		// and is in no stage: it sees what every pod is given.
+		bucket := fleet.Buckets
 		if pod := q.Get("pod"); pod != "" {
 			if len(pod) > 253 { // the longest name Kubernetes allows
 				http.Error(w, "pod: longer than 253 characters", http.StatusBadRequest)
 				return
 			}
-			pods.report(pod, tenants, after)
+			pods.Report(pod, tenants, after)
+			bucket = fleet.Bucket(pod)
 		}
 		// The key is the question: which tenants, after which cursor. The
 		// tenants are sorted so that "a,b" and "b,a" share an answer.
 		sorted := slices.Sorted(slices.Values(tenants))
 		key := strings.Join(sorted, ",") + "|" + strconv.FormatInt(after, 10)
-		body, err := cache.get(key, func() ([]byte, error) {
-			versions, cursor, err := s.Changes(r.Context(), tenants, after)
-			if err != nil {
-				return nil, err
-			}
-			return json.Marshal(changesResponse{versions, cursor})
+		changes, err := cache.get(key, func() ([]store.Change, error) {
+			return s.Changes(r.Context(), tenants, after)
 		})
 		if err != nil {
 			serverError(w, err)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(body)
+		// What is cached is the database's answer, the same for every pod.
+		// Which of it this pod gets is worked out for each request, so one
+		// pod can never be handed another pod's answer.
+		versions, cursor := forPod(changes, bucket, after)
+		writeJSON(w, http.StatusOK, changesResponse{versions, cursor})
 	})
 
 	// Counters in the Prometheus text format. Database queries per poll is
@@ -90,7 +168,23 @@ func Handler(s *store.Store, cacheFor time.Duration) http.Handler {
 	})
 
 	mux.HandleFunc("GET /v1/fleet", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, fleetResponse{pods.list()})
+		writeJSON(w, http.StatusOK, fleetResponse{pods.List()})
+	})
+
+	// The rollouts in progress and the latest that ended, newest first, each
+	// with how many pods hold its version.
+	mux.HandleFunc("GET /v1/rollouts", func(w http.ResponseWriter, r *http.Request) {
+		rollouts, err := s.Rollouts(r.Context())
+		if err != nil {
+			serverError(w, err)
+			return
+		}
+		out := []RolloutStatus{} // not nil, so it is [] in JSON
+		for _, ro := range rollouts {
+			live := pods.Live(ro.Tenant)
+			out = append(out, RolloutStatus{ro, len(live), holding(ro, live)})
+		}
+		writeJSON(w, http.StatusOK, rolloutsResponse{out})
 	})
 
 	// Every flag and experiment at its latest version, for the status page.

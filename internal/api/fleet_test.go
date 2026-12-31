@@ -8,10 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
 
-func getFleet(t *testing.T, base string) []PodReport {
+func getFleet(t *testing.T, base string) []fleet.PodReport {
 	t.Helper()
 	resp, err := http.Get(base + "/v1/fleet")
 	if err != nil {
@@ -27,7 +28,7 @@ func getFleet(t *testing.T, base string) []PodReport {
 
 func TestFleetListsTheLastReportOfEachPod(t *testing.T) {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(Handler(s, 0))
+	srv := httptest.NewServer(Handler(s, fleet.New(), 0))
 	defer srv.Close()
 
 	if got := getFleet(t, srv.URL); got == nil || len(got) != 0 {
@@ -54,29 +55,5 @@ func TestFleetListsTheLastReportOfEachPod(t *testing.T) {
 	}
 	if b.Cursor != 0 || b.Stale {
 		t.Errorf("pod-b = %+v, want cursor 0 (it has not polled since the change), not stale", b)
-	}
-}
-
-func TestFleetMarksASilentPodStaleThenForgetsIt(t *testing.T) {
-	f := &fleet{staleAfter: 50 * time.Millisecond, forgetAfter: 300 * time.Millisecond, pods: map[string]PodReport{}}
-
-	f.report("pod-a", []string{"checkout"}, 7)
-	if got := f.list(); len(got) != 1 || got[0].Stale {
-		t.Fatalf("just after a poll: %+v, want one pod, not stale", got)
-	}
-
-	time.Sleep(100 * time.Millisecond)
-	if got := f.list(); len(got) != 1 || !got[0].Stale || got[0].Cursor != 7 {
-		t.Fatalf("after missing its polls: %+v, want the pod still listed, stale, with its last cursor", got)
-	}
-
-	f.report("pod-a", []string{"checkout"}, 8)
-	if got := f.list(); len(got) != 1 || got[0].Stale || got[0].Cursor != 8 {
-		t.Fatalf("after polling again: %+v, want not stale, cursor 8", got)
-	}
-
-	time.Sleep(400 * time.Millisecond)
-	if got := f.list(); len(got) != 0 {
-		t.Fatalf("long after its last poll: %+v, want the pod forgotten", got)
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Samgenix/flagpole/internal/api"
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
@@ -23,9 +25,17 @@ type fixture struct {
 	url string
 }
 
+// start runs the whole server as cmd/server wires it: this package's writes
+// and package api's reads, sharing one list of pods.
 func start(t *testing.T) *fixture {
 	s := storetest.Open(t)
-	srv := httptest.NewServer(Handler(s))
+	pods := fleet.New()
+	mux := http.NewServeMux()
+	writes := Handler(s, pods)
+	mux.Handle("/v1/tenants/", writes)
+	mux.Handle("/v1/audit", writes)
+	mux.Handle("/", api.Handler(s, pods, 0))
+	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &fixture{t, s, srv.URL}
 }
@@ -70,9 +80,13 @@ func (f *fixture) apply(tenant, token, body string) (int, applyResponse, string)
 
 func (f *fixture) versions(tenant string) []store.Version {
 	f.t.Helper()
-	vs, _, err := f.s.Changes(ctx, []string{tenant}, 0)
+	changes, err := f.s.Changes(ctx, []string{tenant}, 0)
 	if err != nil {
 		f.t.Fatal(err)
+	}
+	vs := []store.Version{}
+	for _, c := range changes {
+		vs = append(vs, c.Version)
 	}
 	return vs
 }

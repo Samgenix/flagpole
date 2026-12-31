@@ -13,13 +13,14 @@ import (
 	"github.com/Samgenix/flagpole/client"
 	"github.com/Samgenix/flagpole/internal/agent"
 	"github.com/Samgenix/flagpole/internal/api"
+	"github.com/Samgenix/flagpole/internal/fleet"
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
 
 // The whole path: Postgres -> server -> agent -> SQLite file -> client -> demo.
 func TestGreetingFlagAndExperimentChangeWithoutARestart(t *testing.T) {
 	s := storetest.Open(t)
-	server := httptest.NewServer(api.Handler(s, 0))
+	server := httptest.NewServer(api.Handler(s, fleet.New(), 0))
 	defer server.Close()
 
 	path := filepath.Join(t.TempDir(), "flagpole.db")
