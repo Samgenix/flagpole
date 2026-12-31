@@ -18,9 +18,10 @@ import (
 const RefreshInterval = time.Second
 
 type Client struct {
-	db   *sql.DB
-	stop chan struct{} // closed by Close
-	done chan struct{} // closed when the refresh loop has ended
+	db        *sql.DB
+	stop      chan struct{}  // closed by Close
+	loops     sync.WaitGroup // the refresh loop, and the exposure sender if there is one
+	exposures *exposures     // nil when opened without an agent
 
 	mu     sync.RWMutex
 	values map[[2]string]json.RawMessage // {tenant, key} -> the value as JSON
@@ -30,10 +31,19 @@ type Client struct {
 // changes. It fails if the file is not there yet; in a pod the agent creates
 // it before the service container starts.
 func Open(path string) (*Client, error) {
-	return open(path, RefreshInterval)
+	return open(path, RefreshInterval, "")
 }
 
-func open(path string, every time.Duration) (*Client, error) {
+// OpenWithAgent is Open for a service that runs experiments: the first time
+// Variant assigns a unit in an experiment, the client also sends an exposure
+// event to the agent at agentURL, for example http://127.0.0.1:8081. The
+// sending happens in the background and never slows Variant. With an empty
+// agentURL it is the same as Open.
+func OpenWithAgent(path, agentURL string) (*Client, error) {
+	return open(path, RefreshInterval, agentURL)
+}
+
+func open(path string, every time.Duration, agentURL string) (*Client, error) {
 	// mode=ro: the client never writes. busy_timeout: wait for a lock, do not fail at once.
 	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -42,20 +52,24 @@ func open(path string, every time.Duration) (*Client, error) {
 	// SQLite counts changes per connection (see changed), so keep exactly one.
 	db.SetMaxOpenConns(1)
 
-	c := &Client{db: db, stop: make(chan struct{}), done: make(chan struct{})}
+	c := &Client{db: db, stop: make(chan struct{})}
 	version, err := c.load()
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	go c.refresh(version, every)
+	c.loops.Go(func() { c.refresh(version, every) })
+	if agentURL != "" {
+		c.exposures = &exposures{url: agentURL + "/v1/exposures", queue: make(chan exposure, exposureQueue), seen: map[[2]string]struct{}{}}
+		c.loops.Go(func() { c.exposures.send(c.stop) })
+	}
 	return c, nil
 }
 
 // Close stops watching the file. The getters keep answering from memory.
 func (c *Client) Close() error {
 	close(c.stop)
-	<-c.done
+	c.loops.Wait()
 	return c.db.Close()
 }
 
@@ -94,7 +108,6 @@ func (c *Client) load() (int64, error) {
 
 // refresh loads the file again each time its change counter moves.
 func (c *Client) refresh(seen int64, every time.Duration) {
-	defer close(c.done)
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {

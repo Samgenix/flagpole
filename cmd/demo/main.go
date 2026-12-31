@@ -68,9 +68,10 @@ func main() {
 
 	db := flag.String("db", "flagpole.db", "path of the SQLite file the agent writes")
 	addr := flag.String("addr", "127.0.0.1:8000", "address to listen on")
+	agent := flag.String("agent", "", "base URL of the agent in the same pod, e.g. http://127.0.0.1:8081, to report experiment exposures to; empty reports none")
 	flag.Parse()
 
-	c, err := client.Open(*db)
+	c, err := client.OpenWithAgent(*db, *agent)
 	if err != nil {
 		log.Fatal(err)
 	}

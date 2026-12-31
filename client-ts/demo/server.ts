@@ -56,11 +56,14 @@ if (import.meta.main) {
     options: {
       db: { type: "string", default: "flagpole.db" }, // path of the SQLite file the agent writes
       addr: { type: "string", default: "127.0.0.1:8001" }, // address to listen on
+      // Base URL of the agent in the same pod, e.g. http://127.0.0.1:8081, to
+      // report experiment exposures to; empty reports none.
+      agent: { type: "string", default: "" },
     },
   });
   const [host, port] = values.addr.split(":");
 
-  const c = new Client(values.db);
+  const c = new Client(values.db, 1000, values.agent);
   createServer(handler(c)).listen(Number(port), host, () => {
     log(`reading ${values.db}; listening on ${values.addr}`);
   });

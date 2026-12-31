@@ -122,7 +122,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 
 ## Phase 4: Exposure pipeline
 
-- [ ] **T16: Exposure events to Kafka** (M)
+- [x] **T16: Exposure events to Kafka** (M)
   - When a client assigns a user to an experiment variant for the first time in that process, it sends an event to the agent over localhost. The agent publishes to Kafka. If Kafka is down, the agent drops events after a bounded buffer and counts the drops.
   - Accept: an assignment produces one message with experiment, variant, unit ID and time. A flag check is not slowed by a stopped Kafka.
   - Verify: `go test ./internal/agent/...` against a real Kafka container.

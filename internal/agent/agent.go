@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 // PollInterval is how often the agent asks the server for changes.
@@ -86,13 +88,17 @@ type Agent struct {
 	// Health is the URL of the service container's health endpoint, for
 	// example http://127.0.0.1:8000/healthz. The agent asks it before each
 	// poll and sends the answer along. "" probes nothing.
-	Health   string
+	Health string
+	// Kafka publishes the exposure events the service sends to
+	// /v1/exposures, from NewProducer. nil drops them all.
+	Kafka    *kgo.Client
 	DB       *sql.DB       // from Open
 	Interval time.Duration // PollInterval in production; tests use a shorter one
 
 	ready    atomic.Bool               // set once by Run, read by /readyz
 	lastSync atomic.Pointer[time.Time] // when a sync last succeeded; nil before the first
 	lastErr  atomic.Pointer[string]    // why the most recent sync failed; nil if it worked
+	dropped  atomic.Int64              // exposure events not published, see publish
 }
 
 // Status is what /status reports: how fresh this pod's configs are, without
@@ -102,12 +108,15 @@ type Status struct {
 	Cursor    int64      `json:"cursor"`     // last version sequence number in the file
 	LastSync  *time.Time `json:"last_sync"`  // null until the first successful sync
 	LastError string     `json:"last_error"` // of the most recent sync; "" if it worked
+	// Exposure events this agent accepted and did not publish, since it started.
+	ExposuresDropped int64 `json:"exposures_dropped"`
 }
 
 // Handler serves /readyz: 200 once the file holds configs to serve (from an
 // earlier run, a snapshot or the first sync), 503 before.
 // Kubernetes starts the service container only after it answers 200.
-// It also serves /status, for a person or a dashboard.
+// It also serves /status, for a person or a dashboard, and takes exposure
+// events from the service at /v1/exposures.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -123,13 +132,14 @@ func (a *Agent) Handler() http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		st := Status{Ready: a.ready.Load(), Cursor: cursor, LastSync: a.lastSync.Load()}
+		st := Status{Ready: a.ready.Load(), Cursor: cursor, LastSync: a.lastSync.Load(), ExposuresDropped: a.dropped.Load()}
 		if e := a.lastErr.Load(); e != nil {
 			st.LastError = *e
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(st)
 	})
+	mux.HandleFunc("POST /v1/exposures", a.exposures)
 	return mux
 }
 

@@ -38,10 +38,12 @@ func (e experiment) assign(key, unit string) (name string, ok bool) {
 // Variant returns the name of the experiment variant a unit, usually a user
 // ID, is assigned to. The same unit always gets the same variant while the
 // experiment's weights stay the same. def is returned when the config is
-// missing or is not an experiment.
+// missing or is not an experiment. A client from OpenWithAgent also reports
+// the unit's first assignment as an exposure event.
 func (c *Client) Variant(tenant, key, unit, def string) string {
 	e := get(c, tenant, key, experiment{})
 	if name, ok := e.assign(tenant+"/"+key, unit); ok {
+		c.exposures.record(tenant+"/"+key, name, unit)
 		return name
 	}
 	return def

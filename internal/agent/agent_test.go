@@ -177,7 +177,7 @@ func TestReadyzOnlyAfterFirstSync(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	a.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/status", nil))
-	if want := `{"ready":false,"cursor":0,"last_sync":null,"last_error":""}`; strings.TrimSpace(rec.Body.String()) != want {
+	if want := `{"ready":false,"cursor":0,"last_sync":null,"last_error":"","exposures_dropped":0}`; strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("status before the first sync = %s, want %s", rec.Body, want)
 	}
 

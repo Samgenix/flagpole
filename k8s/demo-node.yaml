@@ -38,6 +38,9 @@ spec:
             # Before each poll the agent asks the service in the same pod
             # whether it is healthy, and reports the answer to the server.
             - "-health=http://127.0.0.1:8000/healthz"
+            # Exposure events from the service go to Kafka. The agent starts
+            # and syncs configs whether or not Kafka is up.
+            - "-kafka=kafka:9092"
           # /readyz answers 200 once the file holds configs: from the snapshot,
           # or from the first successful sync. The demo never starts before that.
           startupProbe:
@@ -52,6 +55,8 @@ spec:
           args:
             - "--db=/flagpole/flagpole.db"
             - "--addr=0.0.0.0:8000"
+            # Where to report experiment exposures: the agent in this pod.
+            - "--agent=http://127.0.0.1:8081"
           ports:
             - containerPort: 8000
           readinessProbe:

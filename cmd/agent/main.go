@@ -28,7 +28,8 @@ func main() {
 	snapshots := flag.String("snapshots", "", "URL of the folder of snapshot files, e.g. http://127.0.0.1:9000/flagpole; empty loads none")
 	db := flag.String("db", "flagpole.db", "path of the SQLite file to write")
 	health := flag.String("health", "", "URL of the service container's health endpoint, e.g. http://127.0.0.1:8000/healthz; probed before each poll and reported to the server; empty probes nothing")
-	addr := flag.String("addr", "127.0.0.1:8081", "address to serve /readyz on")
+	kafka := flag.String("kafka", "", "comma-separated Kafka brokers to publish exposure events to, e.g. 127.0.0.1:9092; empty drops them")
+	addr := flag.String("addr", "127.0.0.1:8081", "address to serve /readyz on and to take exposure events on")
 	// In Kubernetes a container's hostname is its pod's name.
 	hostname, _ := os.Hostname()
 	pod := flag.String("pod", hostname, "name this agent reports to the server")
@@ -44,6 +45,15 @@ func main() {
 	defer conn.Close()
 
 	a := &agent.Agent{Server: *server, Pod: *pod, Tenants: strings.Split(*tenants, ","), Snapshots: *snapshots, Health: *health, DB: conn, Interval: agent.PollInterval}
+
+	if *kafka != "" {
+		// This does not connect yet: the agent starts and syncs configs
+		// whether or not Kafka is up.
+		if a.Kafka, err = agent.NewProducer(strings.Split(*kafka, ","), agent.Topic, agent.ExposureBuffer); err != nil {
+			log.Fatal(err)
+		}
+		defer a.Kafka.Close()
+	}
 
 	srv := &http.Server{Addr: *addr, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { log.Fatal(srv.ListenAndServe()) }()

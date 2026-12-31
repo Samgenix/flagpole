@@ -73,7 +73,7 @@ func TestRefreshesWhenTheFileChanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "flagpole.db")
 	write(t, path, 1, "greeting", `"hi"`)
 
-	c, err := open(path, 10*time.Millisecond)
+	c, err := open(path, 10*time.Millisecond, "")
 	if err != nil {
 		t.Fatal(err)
 	}

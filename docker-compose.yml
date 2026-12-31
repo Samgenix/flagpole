@@ -35,6 +35,38 @@ services:
     # No healthcheck: the image has no shell or curl to run one with. The
     # server answers within a second of starting.
 
+  # One Kafka broker in KRaft mode: it is its own controller, so there is no
+  # ZooKeeper. Only exposure events go through it (DECISIONS.md, 9).
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      # The address clients are told to connect to: the port published below.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # One broker, so one copy of everything, and one partition for the
+      # topic that stores consumer offsets (the default is 50).
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: -Xmx256m -Xms256m
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:9092:9092"
+    # No volume: events that were not consumed are lost with the container.
+    # Stored exposures are in Postgres.
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 9092"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
 volumes:
   pgdata:
   miniodata:
