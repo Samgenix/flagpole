@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -56,6 +57,17 @@ func (r *running) isReady() bool {
 	rec := httptest.NewRecorder()
 	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
 	return rec.Code == http.StatusOK
+}
+
+func (r *running) status(t *testing.T) Status {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/status", nil))
+	var st Status
+	if err := json.NewDecoder(rec.Body).Decode(&st); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("GET /status: status %d, %v", rec.Code, err)
+	}
+	return st
 }
 
 // eventually waits until ok returns true. It fails if that takes longer than
@@ -143,7 +155,7 @@ func TestRunSurvivesServerOutageAndRecovers(t *testing.T) {
 	r := startAgent(t, "http://"+srv.Addr, testInterval)
 	file := openReader(t, r.path)
 
-	put(t, s, "checkout", "timeout_ms", "100")
+	first := put(t, s, "checkout", "timeout_ms", "100")
 	r.eventually(t, 2*testInterval, "first version in the file", func() bool {
 		return value(t, file, "checkout", "timeout_ms") == "100"
 	})
@@ -165,10 +177,21 @@ func TestRunSurvivesServerOutageAndRecovers(t *testing.T) {
 		t.Fatal("agent stopped being ready while the server was down; it still has its local copy")
 	}
 
+	// /status says what happened without anyone reading the logs.
+	st := r.status(t)
+	if !st.Ready || st.Cursor != first.Seq || st.LastSync == nil || st.LastError == "" {
+		t.Fatalf("status during the outage = %+v; want ready, cursor %d, a last sync time and an error", st, first.Seq)
+	}
+	synced := *st.LastSync
+
 	// The server returns; the agent catches up by itself.
 	srv = listen(srv.Addr)
 	defer srv.Close()
 	r.eventually(t, 2*testInterval, "the missed version in the file after the server returned", func() bool {
 		return value(t, file, "checkout", "timeout_ms") == "200"
+	})
+	r.eventually(t, 2*testInterval, "status cleared after recovery", func() bool {
+		st := r.status(t)
+		return st.LastError == "" && st.LastSync.After(synced)
 	})
 }

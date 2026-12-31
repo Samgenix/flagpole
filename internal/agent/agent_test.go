@@ -164,7 +164,8 @@ func TestFetchReportsFailure(t *testing.T) {
 }
 
 func TestReadyzOnlyAfterFirstSync(t *testing.T) {
-	a := &Agent{}
+	db, _ := openFile(t)
+	a := &Agent{DB: db}
 	get := func() int {
 		rec := httptest.NewRecorder()
 		a.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
@@ -173,6 +174,12 @@ func TestReadyzOnlyAfterFirstSync(t *testing.T) {
 	if code := get(); code != http.StatusServiceUnavailable {
 		t.Fatalf("before the first sync: status %d, want 503", code)
 	}
+	rec := httptest.NewRecorder()
+	a.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/status", nil))
+	if want := `{"ready":false,"cursor":0,"last_sync":null,"last_error":""}`; strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("status before the first sync = %s, want %s", rec.Body, want)
+	}
+
 	a.ready.Store(true)
 	if code := get(); code != http.StatusOK {
 		t.Fatalf("after the first sync: status %d, want 200", code)

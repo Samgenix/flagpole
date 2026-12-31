@@ -69,11 +69,23 @@ type Agent struct {
 	DB       *sql.DB       // from Open
 	Interval time.Duration // PollInterval in production; tests use a shorter one
 
-	ready atomic.Bool // set once by Run, read by /readyz
+	ready    atomic.Bool               // set once by Run, read by /readyz
+	lastSync atomic.Pointer[time.Time] // when a sync last succeeded; nil before the first
+	lastErr  atomic.Pointer[string]    // why the most recent sync failed; nil if it worked
+}
+
+// Status is what /status reports: how fresh this pod's configs are, without
+// reading the logs.
+type Status struct {
+	Ready     bool       `json:"ready"`
+	Cursor    int64      `json:"cursor"`     // last version sequence number in the file
+	LastSync  *time.Time `json:"last_sync"`  // null until the first successful sync
+	LastError string     `json:"last_error"` // of the most recent sync; "" if it worked
 }
 
 // Handler serves /readyz: 200 once the first sync has succeeded, 503 before.
 // Kubernetes starts the service container only after it answers 200.
+// It also serves /status, for a person or a dashboard.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +94,19 @@ func (a *Agent) Handler() http.Handler {
 			return
 		}
 		io.WriteString(w, "ok\n")
+	})
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		cursor, err := Cursor(r.Context(), a.DB)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		st := Status{Ready: a.ready.Load(), Cursor: cursor, LastSync: a.lastSync.Load()}
+		if e := a.lastErr.Load(); e != nil {
+			st.LastError = *e
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(st)
 	})
 	return mux
 }
@@ -96,10 +121,15 @@ func (a *Agent) Run(ctx context.Context) error {
 			// Ready after the first sync that works. Never set back to false:
 			// while the server is down the file still holds the last values.
 			a.ready.Store(true)
+			now := time.Now().UTC()
+			a.lastSync.Store(&now)
+			a.lastErr.Store(nil)
 		} else if ctx.Err() == nil {
 			// A failed sync changed nothing in the file. Log it and try again
 			// at the next tick; it never ends the loop.
 			log.Printf("sync failed, keeping the local copy: %v", err)
+			msg := err.Error()
+			a.lastErr.Store(&msg)
 		}
 
 		// Jitter: wait between 90% and 110% of the interval. The pods of a

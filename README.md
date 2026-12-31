@@ -38,5 +38,6 @@ Then, from a third terminal in the same folder:
 
 ```bash
 curl -i 127.0.0.1:8081/readyz    # 200 once the first sync has succeeded
+curl 127.0.0.1:8081/status       # cursor, time of the last successful sync, last error
 sqlite3 flagpole.db 'SELECT tenant, key, value FROM configs'
 ```
