@@ -8,10 +8,25 @@ import (
 
 func TestValidate(t *testing.T) {
 	object := `{"type":"json","fields":{"retries":"number","region":"string"}}`
+	flag := `{"type":"flag"}`
 	tests := []struct {
 		schema, value string
 		wantErr       string // empty means valid; otherwise the error must contain it
 	}{
+		{flag, `{"rollout":10}`, ""},
+		{flag, `{"rollout":0.5,"rules":[{"attribute":"country","in":["NG","GH"],"on":true}]}`, ""},
+		{flag, `{"rollout":101}`, "rollout"},
+		{flag, `{"rollout":-1}`, "rollout"},
+		{flag, `{}`, "rollout"},
+		{flag, `{"rollout":"10"}`, "rollout"},
+		{flag, `true`, "value"},
+		{flag, `{"rollout":10,"rolout":5}`, "rolout"},
+		{flag, `{"rollout":10,"rules":[{"in":["NG"],"on":true}]}`, "rules[0].attribute"},
+		{flag, `{"rollout":10,"rules":[{"attribute":"country","in":[],"on":true}]}`, "rules[0].in"},
+		{flag, `{"rollout":10,"rules":[{"attribute":"country","in":["NG"]}]}`, "rules[0].on"},
+		{flag, `{"rollout":10,"rules":[{"attribute":"country","in":[234],"on":true}]}`, "in"},
+		{`{"type":"flag","fields":{"a":"number"}}`, `{"rollout":1}`, "fields"},
+
 		{`{"type":"boolean"}`, `true`, ""},
 		{`{"type":"number"}`, `1.5`, ""},
 		{`{"type":"string"}`, `"hi"`, ""},

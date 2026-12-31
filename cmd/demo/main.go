@@ -1,5 +1,6 @@
-// Command demo is a small service that shows a config in use: it answers
-// every request with a greeting read through the flagpole client.
+// Command demo is a small service that shows configs in use: it answers /
+// with a greeting and /flag with a flag's state for one user, both read
+// through the flagpole client.
 package main
 
 import (
@@ -14,18 +15,32 @@ import (
 	"github.com/Samgenix/flagpole/client"
 )
 
-// The config this service reads, and what it says when the config is not set.
+// What this service reads, all from the tenant "demo": a string config and a flag.
 const (
 	tenant          = "demo"
-	key             = "greeting"
+	greetingKey     = "greeting"
 	defaultGreeting = "hello"
+	flagKey         = "new_checkout"
 )
 
 func handler(c *client.Client) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Read on every request: a change shows up without a restart.
-		fmt.Fprintln(w, c.String(tenant, key, defaultGreeting))
+	mux := http.NewServeMux()
+	// Read on every request: a change shows up without a restart.
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, c.String(tenant, greetingKey, defaultGreeting))
 	})
+	// GET /flag?user=ada&country=NG answers on or off. The Node demo
+	// (demo-node/) has the same route and gives the same user the same answer.
+	mux.HandleFunc("GET /flag", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		attributes := map[string]string{"country": q.Get("country")}
+		if c.Flag(tenant, flagKey, q.Get("user"), attributes, false) {
+			fmt.Fprintln(w, "on")
+		} else {
+			fmt.Fprintln(w, "off")
+		}
+	})
+	return mux
 }
 
 func main() {

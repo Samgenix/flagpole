@@ -10,8 +10,9 @@ import (
 )
 
 // schema describes what a config's value may be. Type is boolean, number,
-// string or json. A json config may list its fields; the value must then be an
-// object with exactly those fields, each of the listed type.
+// string, json or flag. A json config may list its fields; the value must
+// then be an object with exactly those fields, each of the listed type. A
+// flag's value has a fixed shape of its own, see checkFlag.
 type schema struct {
 	Type   string            `json:"type"`
 	Fields map[string]string `json:"fields"`
@@ -20,9 +21,7 @@ type schema struct {
 // Validate reports the first way value breaks schemaJSON, naming the field.
 func Validate(schemaJSON, value json.RawMessage) error {
 	var s schema
-	dec := json.NewDecoder(bytes.NewReader(schemaJSON))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&s); err != nil {
+	if err := decodeStrict(schemaJSON, &s); err != nil {
 		return fmt.Errorf("schema: %v", err)
 	}
 	var v any
@@ -32,6 +31,9 @@ func Validate(schemaJSON, value json.RawMessage) error {
 
 	if s.Type != "json" && s.Fields != nil {
 		return fmt.Errorf("schema.fields: only allowed when type is json")
+	}
+	if s.Type == "flag" {
+		return checkFlag(value)
 	}
 	if err := check("value", s.Type, v); err != nil || s.Fields == nil {
 		return err
@@ -69,7 +71,48 @@ func check(where, want string, v any) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("%s: unknown type %q (want boolean, number, string or json)", where, want)
+	return fmt.Errorf("%s: unknown type %q (want boolean, number, string or json; a config may also be a flag)", where, want)
+}
+
+// flag is the value of a config of type flag: the percentage of units that
+// get it, and rules that decide it for units with certain attributes. The
+// client libraries read the same shape. The pointers tell "missing" from 0 and false.
+type flag struct {
+	Rollout *float64 `json:"rollout"`
+	Rules   []struct {
+		Attribute string   `json:"attribute"`
+		In        []string `json:"in"`
+		On        *bool    `json:"on"`
+	} `json:"rules"`
+}
+
+func checkFlag(value json.RawMessage) error {
+	var f flag
+	if err := decodeStrict(value, &f); err != nil {
+		return fmt.Errorf("value: not a flag: %v", err)
+	}
+	if f.Rollout == nil || *f.Rollout < 0 || *f.Rollout > 100 {
+		return fmt.Errorf(`field "rollout": want a percentage from 0 to 100`)
+	}
+	for i, r := range f.Rules {
+		switch {
+		case r.Attribute == "":
+			return fmt.Errorf("rules[%d].attribute: missing", i)
+		case len(r.In) == 0:
+			return fmt.Errorf("rules[%d].in: want at least one value", i)
+		case r.On == nil:
+			return fmt.Errorf("rules[%d].on: missing (true or false)", i)
+		}
+	}
+	return nil
+}
+
+// decodeStrict decodes data into v and rejects any field v does not have, so
+// a misspelt "rolout" is an error and not a flag silently left at 0.
+func decodeStrict(data json.RawMessage, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }
 
 func typeOf(v any) string {

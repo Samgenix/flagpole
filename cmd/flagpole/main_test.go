@@ -65,6 +65,8 @@ func TestValidateRejects(t *testing.T) {
 		{"a bad owner name", map[string]string{"checkout/owners.yaml": "owners: [Alice Smith]\n", "checkout/x.yaml": number}, "Alice Smith"},
 		{"a bad tenant name", map[string]string{"Check Out/owners.yaml": owners, "Check Out/x.yaml": number}, "tenant name"},
 		{"a bad config key", map[string]string{"checkout/owners.yaml": owners, "checkout/Time Out.yaml": number}, "config name"},
+		{"a flag above 100%", map[string]string{"checkout/owners.yaml": owners, "checkout/x.yaml": "schema:\n  type: flag\nvalue:\n  rollout: 150\n"}, "rollout"},
+		{"a flag rule with a number where text is wanted", map[string]string{"checkout/owners.yaml": owners, "checkout/x.yaml": "schema:\n  type: flag\nvalue:\n  rollout: 5\n  rules:\n    - attribute: age\n      in: [18]\n      on: true\n"}, "in"},
 		{"a .yml file", map[string]string{"checkout/owners.yaml": owners, "checkout/x.yml": number}, "x.yml: not a config file"},
 		{"no tenants", map[string]string{"README.md": "hello"}, "no tenant directories"},
 	}

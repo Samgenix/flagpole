@@ -80,7 +80,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 
 ## Phase 2: Flags and experiments
 
-- [ ] **T11: Flag evaluation in the Go client** (M) — **HAND-WRITE: the bucketing function**
+- [x] **T11: Flag evaluation in the Go client** (M) — **STUDY: the bucketing function**
   - A flag has targeting rules and a rollout percentage. The client hashes the flag key and user ID into one of 10,000 buckets. A shared file of test vectors fixes the expected bucket for known inputs.
   - Accept: the same user always gets the same answer. At 10%, close to 10% of 100,000 synthetic users are on. Raising 10% to 20% never turns a user off. All test vectors pass.
   - Verify: `go test ./client/...`.

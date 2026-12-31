@@ -17,7 +17,7 @@ import (
 )
 
 // The whole path: Postgres -> server -> agent -> SQLite file -> client -> demo.
-func TestGreetingChangesWithoutARestart(t *testing.T) {
+func TestGreetingAndFlagChangeWithoutARestart(t *testing.T) {
 	s := storetest.Open(t)
 	server := httptest.NewServer(api.Handler(s, 0))
 	defer server.Close()
@@ -41,8 +41,8 @@ func TestGreetingChangesWithoutARestart(t *testing.T) {
 	demo := httptest.NewServer(handler(c))
 	defer demo.Close()
 
-	greeting := func() string {
-		resp, err := http.Get(demo.URL)
+	get := func(path string) string {
+		resp, err := http.Get(demo.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,12 +50,13 @@ func TestGreetingChangesWithoutARestart(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		return string(body)
 	}
+	greeting := func() string { return get("/") }
 
 	if got := greeting(); got != "hello\n" {
 		t.Fatalf("with no config: %q, want the default hello", got)
 	}
 
-	_, err = s.Put(ctx, tenant, key, json.RawMessage(`{"type":"string"}`), json.RawMessage(`"good morning"`), "test")
+	_, err = s.Put(ctx, tenant, greetingKey, json.RawMessage(`{"type":"string"}`), json.RawMessage(`"good morning"`), "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,5 +66,24 @@ func TestGreetingChangesWithoutARestart(t *testing.T) {
 			t.Fatalf("5s after the change the demo still answers %q", greeting())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+
+	// A flag at 0% with one rule: off for everyone except users in NG.
+	if got := get("/flag?user=ada"); got != "off\n" {
+		t.Fatalf("with no flag config: %q, want the default off", got)
+	}
+	_, err = s.Put(ctx, tenant, flagKey, json.RawMessage(`{"type":"flag"}`),
+		json.RawMessage(`{"rollout":0,"rules":[{"attribute":"country","in":["NG"],"on":true}]}`), "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); get("/flag?user=ada&country=NG") != "on\n"; {
+		if time.Now().After(deadline) {
+			t.Fatal("5s after the flag was written the demo still answers off for a user in NG")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := get("/flag?user=ada&country=US"); got != "off\n" {
+		t.Errorf("a user in US at 0%%: %q, want off", got)
 	}
 }

@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. The Go client evaluates feature flags (targeting rules and a percentage rollout) inside the service, with no network call. The TypeScript client, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -81,6 +81,16 @@ curl 127.0.0.1:8000
 go run ./cmd/flagpole apply configs
 curl 127.0.0.1:8000    # repeat for about 10 seconds
 ```
+
+A feature flag is a config of type `flag`: a rollout percentage, and rules that decide the flag for users with certain attributes. [`configs/demo/new_checkout.yaml`](configs/demo/new_checkout.yaml) is at 10%, with a rule that turns it on for two countries. The client decides inside the service: it hashes the flag's name and the user ID into one of 10,000 buckets, and the flag is on when the bucket is below the rollout. Nothing is stored per user and nothing is asked over the network, so the same user gets the same answer in every pod. The demo answers `/flag` for a user:
+
+```bash
+curl '127.0.0.1:8000/flag?user=ada'                  # on: ada is in bucket 433, and 10% is buckets 0 to 999
+curl '127.0.0.1:8000/flag?user=user-1'               # off: bucket 6742
+curl '127.0.0.1:8000/flag?user=user-1&country=NG'    # on: the rule decides before the rollout
+```
+
+Change `rollout` to 70, apply, and `user-1` turns on. Raising a rollout only adds users; nobody who had the flag loses it. The expected bucket for known inputs is fixed in [`testvectors/`](testvectors/README.md), which also shows how to check one with `shasum`.
 
 The server reuses its answer to a feed request for 2 seconds (`-feed-cache`), so pods that ask the same question at the same time share one database query. The counters behind that are on `/metrics`:
 

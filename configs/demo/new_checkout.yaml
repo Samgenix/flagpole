@@ -1,0 +1,11 @@
+# A flag. The demo services answer /flag?user=<id>&country=<code> with on or off.
+schema:
+  type: flag
+value:
+  # The percentage of users who get the flag, 0 to 100, in steps of 0.01.
+  rollout: 10
+  # Checked in order before the rollout; the first rule that matches decides.
+  rules:
+    - attribute: country
+      in: [NG, GH]
+      on: true
