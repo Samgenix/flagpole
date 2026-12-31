@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A read-only status page lists every pod and the version it holds. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -58,4 +58,22 @@ Change the config and ask the demo again. The new greeting arrives after the age
 curl 127.0.0.1:8000
 curl -X PUT 127.0.0.1:8080/v1/configs/demo/greeting -d '{"schema":{"type":"string"},"value":"good morning","author":"me"}'
 curl 127.0.0.1:8000    # repeat for about 10 seconds
+```
+
+Each poll also tells the server which pod is asking and which version it holds. The server keeps the last report of each pod:
+
+```bash
+curl 127.0.0.1:8080/v1/fleet
+```
+
+The status page in [`web/`](web/app/fleet-table.tsx) shows that list as a table and refreshes it every 2 seconds. It needs Node.js 20 or newer:
+
+```bash
+cd web && npm install && npm run dev    # http://127.0.0.1:3000
+```
+
+To watch a change spread, run a second agent under another name, then change the greeting as above. Each row moves to the new version at that pod's next poll. Stop an agent and its row is marked stale after 30 seconds.
+
+```bash
+go run ./cmd/agent -tenants demo -pod second-pod -db second.db -addr 127.0.0.1:8082
 ```

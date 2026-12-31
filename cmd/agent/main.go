@@ -7,6 +7,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -20,6 +21,9 @@ func main() {
 	tenants := flag.String("tenants", "", "comma-separated tenants to sync (required)")
 	db := flag.String("db", "flagpole.db", "path of the SQLite file to write")
 	addr := flag.String("addr", "127.0.0.1:8081", "address to serve /readyz on")
+	// In Kubernetes a container's hostname is its pod's name.
+	hostname, _ := os.Hostname()
+	pod := flag.String("pod", hostname, "name this agent reports to the server")
 	flag.Parse()
 	if *tenants == "" {
 		log.Fatal("-tenants is required")
@@ -31,7 +35,7 @@ func main() {
 	}
 	defer conn.Close()
 
-	a := &agent.Agent{Server: *server, Tenants: strings.Split(*tenants, ","), DB: conn, Interval: agent.PollInterval}
+	a := &agent.Agent{Server: *server, Pod: *pod, Tenants: strings.Split(*tenants, ","), DB: conn, Interval: agent.PollInterval}
 
 	srv := &http.Server{Addr: *addr, Handler: a.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() { log.Fatal(srv.ListenAndServe()) }()

@@ -3,9 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +36,7 @@ func startAgent(t *testing.T, server string, interval time.Duration) *running {
 	db, path := openFile(t)
 	runCtx, cancel := context.WithCancel(ctx)
 	r := &running{
-		Agent:  &Agent{Server: server, Tenants: []string{"checkout"}, DB: db, Interval: interval},
+		Agent:  &Agent{Server: server, Pod: "test-pod", Tenants: []string{"checkout"}, DB: db, Interval: interval},
 		path:   path,
 		cancel: cancel,
 		done:   make(chan struct{}),
@@ -193,5 +196,26 @@ func TestRunSurvivesServerOutageAndRecovers(t *testing.T) {
 	r.eventually(t, 2*testInterval, "status cleared after recovery", func() bool {
 		st := r.status(t)
 		return st.LastError == "" && st.LastSync.After(synced)
+	})
+}
+
+func TestRunReportsItsNewCursorWithoutWaitingAnInterval(t *testing.T) {
+	s := storetest.Open(t)
+	srv := httptest.NewServer(api.Handler(s))
+	defer srv.Close()
+	v := put(t, s, "checkout", "timeout_ms", "100")
+
+	// With an hour between polls, the server can only learn that this pod
+	// holds v if the agent polls again right after a sync that brought changes.
+	r := startAgent(t, srv.URL, time.Hour)
+	want := fmt.Sprintf(`"pod":"test-pod","tenants":["checkout"],"cursor":%d,`, v.Seq)
+	r.eventually(t, 5*time.Second, "the fleet report shows this pod at the new cursor", func() bool {
+		resp, err := http.Get(srv.URL + "/v1/fleet")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return strings.Contains(string(body), want)
 	})
 }

@@ -36,9 +36,14 @@ type Version struct {
 var client = &http.Client{Timeout: 5 * time.Second}
 
 // Fetch calls the change feed once. It returns the versions after the given
-// cursor, oldest first, and the cursor to pass next time.
-func Fetch(ctx context.Context, server string, tenants []string, after int64) ([]Version, int64, error) {
+// cursor, oldest first, and the cursor to pass next time. The request doubles
+// as this pod's report to the server: it carries the pod ID, and "after" is
+// the cursor the pod holds.
+func Fetch(ctx context.Context, server, pod string, tenants []string, after int64) ([]Version, int64, error) {
 	q := url.Values{"tenants": {strings.Join(tenants, ",")}, "after": {strconv.FormatInt(after, 10)}}
+	if pod != "" {
+		q.Set("pod", pod)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/v1/changes?"+q.Encode(), nil)
 	if err != nil {
 		return nil, after, err
@@ -65,6 +70,7 @@ func Fetch(ctx context.Context, server string, tenants []string, after int64) ([
 // Agent is one running sidecar.
 type Agent struct {
 	Server   string        // base URL of the flagpole server, e.g. http://127.0.0.1:8080
+	Pod      string        // this pod's name, shown on the status page; "" sends no report
 	Tenants  []string      // tenants whose configs this pod needs
 	DB       *sql.DB       // from Open
 	Interval time.Duration // PollInterval in production; tests use a shorter one
@@ -117,13 +123,20 @@ func (a *Agent) Run(ctx context.Context) error {
 	for {
 		// Sync first and wait second, so a new pod is ready without waiting
 		// a whole interval.
-		if err := a.sync(ctx); err == nil {
+		if changed, err := a.sync(ctx); err == nil {
 			// Ready after the first sync that works. Never set back to false:
 			// while the server is down the file still holds the last values.
 			a.ready.Store(true)
 			now := time.Now().UTC()
 			a.lastSync.Store(&now)
 			a.lastErr.Store(nil)
+			if changed > 0 {
+				// A poll tells the server the cursor this pod held before it.
+				// After storing new versions, poll again at once so the server
+				// (and the status page) learn the new cursor now, not an
+				// interval later. That poll brings nothing, so the loop then waits.
+				continue
+			}
 		} else if ctx.Err() == nil {
 			// A failed sync changed nothing in the file. Log it and try again
 			// at the next tick; it never ends the loop.
@@ -147,15 +160,16 @@ func (a *Agent) Run(ctx context.Context) error {
 }
 
 // sync is one round: read the stored cursor, ask the server for what came
-// after it, and store the answer together with the new cursor.
-func (a *Agent) sync(ctx context.Context) error {
+// after it, and store the answer together with the new cursor. It returns how
+// many versions it stored.
+func (a *Agent) sync(ctx context.Context) (int, error) {
 	cursor, err := Cursor(ctx, a.DB)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	versions, next, err := Fetch(ctx, a.Server, a.Tenants, cursor)
+	versions, next, err := Fetch(ctx, a.Server, a.Pod, a.Tenants, cursor)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return Apply(ctx, a.DB, versions, next)
+	return len(versions), Apply(ctx, a.DB, versions, next)
 }

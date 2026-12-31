@@ -1,5 +1,5 @@
-// Package api is the server's HTTP interface: writing a config version and
-// reading the change feed.
+// Package api is the server's HTTP interface: writing a config version,
+// reading the change feed, and listing the pods that poll it.
 package api
 
 import (
@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Samgenix/flagpole/internal/store"
 )
@@ -23,8 +24,14 @@ type changesResponse struct {
 	Cursor   int64           `json:"cursor"` // pass as after= on the next call
 }
 
+type fleetResponse struct {
+	Pods []PodReport `json:"pods"`
+}
+
 func Handler(s *store.Store) http.Handler {
 	mux := http.NewServeMux()
+	// Agents poll every 10 seconds, so 30 seconds of silence is three missed polls.
+	pods := &fleet{staleAfter: 30 * time.Second, forgetAfter: 10 * time.Minute, pods: map[string]PodReport{}}
 
 	mux.HandleFunc("PUT /v1/configs/{tenant}/{key}", func(w http.ResponseWriter, r *http.Request) {
 		var req putRequest
@@ -63,12 +70,26 @@ func Handler(s *store.Store) http.Handler {
 				return
 			}
 		}
-		versions, cursor, err := s.Changes(r.Context(), strings.Split(q.Get("tenants"), ","), after)
+		tenants := strings.Split(q.Get("tenants"), ",")
+		// An agent names its pod; "after" is the cursor it holds. A request
+		// without a pod ID (a person with curl) is served but not listed.
+		if pod := q.Get("pod"); pod != "" {
+			if len(pod) > 253 { // the longest name Kubernetes allows
+				http.Error(w, "pod: longer than 253 characters", http.StatusBadRequest)
+				return
+			}
+			pods.report(pod, tenants, after)
+		}
+		versions, cursor, err := s.Changes(r.Context(), tenants, after)
 		if err != nil {
 			serverError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, changesResponse{versions, cursor})
+	})
+
+	mux.HandleFunc("GET /v1/fleet", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, fleetResponse{pods.list()})
 	})
 
 	return mux

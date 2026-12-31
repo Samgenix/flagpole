@@ -32,7 +32,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./client/...`; in Compose, `curl` the demo before and after a change.
   - Depends on: T3.
 
-- [ ] **T5: Fleet report and first status panel** (M)
+- [x] **T5: Fleet report and first status panel** (M)
   - Each poll carries the agent's pod ID and cursor; the server keeps the last report per pod. `GET /v1/fleet` lists them. A Next.js page shows every pod and the version it holds, refreshing by itself.
   - Accept: the page lists every running agent. After a change, each pod's row updates within one poll, with no page reload. A pod that stops reporting is shown as stale.
   - Verify: `go test ./internal/api/...`; open the page in the browser during a change.
