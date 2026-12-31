@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. The Go client evaluates feature flags (targeting rules and a percentage rollout) inside the service, with no network call. The TypeScript client, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. The server writes a snapshot per tenant to MinIO, and a new pod starts from it when the server is down. Feed answers are cached for 2 seconds. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Client libraries in Go and TypeScript evaluate feature flags (targeting rules and a percentage rollout) inside the service, with no network call, and give the same user the same answer; one shared file of test cases is checked by both. Experiments and staged rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -14,7 +14,7 @@ This is a student rebuild of ideas from two Airbnb Engineering posts on Sitar, t
 
 ```bash
 make up     # local Postgres on 127.0.0.1:5433 and MinIO on 127.0.0.1:9000
-make test   # starts both if needed, then runs every test against them
+make test   # starts both if needed, then runs the Go tests against them and the TypeScript tests
 make run    # the server on 127.0.0.1:8080
 make down
 ```
@@ -92,6 +92,19 @@ curl '127.0.0.1:8000/flag?user=user-1&country=NG'    # on: the rule decides befo
 
 Change `rollout` to 70, apply, and `user-1` turns on. Raising a rollout only adds users; nobody who had the flag loses it. The expected bucket for known inputs is fixed in [`testvectors/`](testvectors/README.md), which also shows how to check one with `shasum`.
 
+The TypeScript client in [`client-ts/`](client-ts/src/client.ts) reads the same file from a Node service and decides flags the same way. It needs Node.js 24 or newer and nothing else: SQLite and SHA-256 come with Node, and Node runs the `.ts` files as they are. Its tests read the same `testvectors/vectors.json` as the Go tests. Start the Node demo beside the Go one, on the same file, and ask both:
+
+```bash
+cd client-ts && npm install && npm test    # the install is only for the type check
+node demo/server.ts --db ../flagpole.db    # 127.0.0.1:8001
+```
+
+```bash
+for user in ada user-1 user-2 user-3; do
+  echo "$user: go=$(curl -s "127.0.0.1:8000/flag?user=$user") node=$(curl -s "127.0.0.1:8001/flag?user=$user")"
+done
+```
+
 The server reuses its answer to a feed request for 2 seconds (`-feed-cache`), so pods that ask the same question at the same time share one database query. The counters behind that are on `/metrics`:
 
 ```bash
@@ -119,14 +132,14 @@ go run ./cmd/agent -tenants demo -pod second-pod -db second.db -addr 127.0.0.1:8
 
 ### On a local Kubernetes cluster
 
-This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, MinIO, the server, the status page and five demo pods. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
+This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a one-node cluster named `flagpole` with Postgres, MinIO, the server, the status page, five pods of the Go demo and two of the Node demo. In each demo pod the agent runs as a sidecar and shares a volume with the demo container.
 
 ```bash
 make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
-make kind-smoke   # apply a change, check every demo pod serves it, then start a new pod with the server scaled to zero
+make kind-smoke   # apply a change, check every demo pod serves it, check Go and Node agree on a flag, then start a new pod with the server scaled to zero
 make kind-down    # delete the cluster
 ```
 
 While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Run `make kind-smoke` again and watch the five rows move to the new version. The smoke test creates its own token inside the cluster and owns the `demo` tenant there.
 
-The manifests are in [`k8s/`](k8s/demo.yaml); `demo.yaml` is the one with the sidecar.
+The manifests are in [`k8s/`](k8s/demo.yaml); `demo.yaml` and `demo-node.yaml` are the ones with the sidecar.

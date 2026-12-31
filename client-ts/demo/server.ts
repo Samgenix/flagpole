@@ -1,0 +1,55 @@
+// A small Node service that shows configs in use, the twin of the Go demo in
+// cmd/demo: it answers / with a greeting and /flag with a flag's state for
+// one user, both read through the flagpole client.
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { parseArgs } from "node:util";
+
+import { Client } from "../src/client.ts";
+
+// What this service reads, all from the tenant "demo".
+const TENANT = "demo";
+
+export function handler(c: Client) {
+  return (req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const user = url.searchParams.get("user") ?? "";
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+
+    if (req.method !== "GET") {
+      res.writeHead(405).end("GET only\n");
+    } else if (url.pathname === "/") {
+      // Read on every request: a change shows up without a restart.
+      res.end(c.string(TENANT, "greeting", "hello") + "\n");
+    } else if (url.pathname === "/flag") {
+      // GET /flag?user=ada&country=NG answers on or off, as the Go demo does.
+      const attributes = { country: url.searchParams.get("country") ?? "" };
+      res.end(c.flag(TENANT, "new_checkout", user, attributes, false) ? "on\n" : "off\n");
+    } else {
+      res.writeHead(404).end("not found\n");
+    }
+  };
+}
+
+// One JSON object per log line, like the Go programs.
+function log(msg: string): void {
+  console.error(JSON.stringify({ time: new Date().toISOString(), level: "INFO", msg }));
+}
+
+// Only when run as a program, not when the test imports handler.
+if (import.meta.main) {
+  const { values } = parseArgs({
+    options: {
+      db: { type: "string", default: "flagpole.db" }, // path of the SQLite file the agent writes
+      addr: { type: "string", default: "127.0.0.1:8001" }, // address to listen on
+    },
+  });
+  const [host, port] = values.addr.split(":");
+
+  const c = new Client(values.db);
+  createServer(handler(c)).listen(Number(port), host, () => {
+    log(`reading ${values.db}; listening on ${values.addr}`);
+  });
+  // As process 1 in a container, Node ignores SIGTERM unless told what to do
+  // with it, and Kubernetes would wait 30 seconds before killing the pod.
+  process.on("SIGTERM", () => process.exit(0));
+}

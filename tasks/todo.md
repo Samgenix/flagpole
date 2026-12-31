@@ -86,7 +86,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./client/...`.
   - Depends on: T4.
 
-- [ ] **T12: TypeScript client and demo service** (M)
+- [x] **T12: TypeScript client and demo service** (M)
   - The same reader, getters and flag evaluation in TypeScript using `node:sqlite`. A second demo service in Node, deployed with the same sidecar.
   - Accept: all shared test vectors pass. On kind, the Go and Node demos report the same answer for the same flag and user.
   - Verify: `npm test` in `client-ts/`; `make kind-smoke`.

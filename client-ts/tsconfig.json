@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "esnext",
+    "module": "nodenext",
+    "strict": true,
+    "types": ["node"],
+    "skipLibCheck": true,
+    // Node runs these files as they are, by removing the types. So: nothing
+    // is written out, imports name the .ts file, and syntax that would need
+    // real compiling (enums, namespaces) is an error.
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src", "test", "demo"]
+}

@@ -30,7 +30,7 @@ func handler(c *client.Client) http.Handler {
 		fmt.Fprintln(w, c.String(tenant, greetingKey, defaultGreeting))
 	})
 	// GET /flag?user=ada&country=NG answers on or off. The Node demo
-	// (demo-node/) has the same route and gives the same user the same answer.
+	// (client-ts/demo) has the same route and gives the same user the same answer.
 	mux.HandleFunc("GET /flag", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		attributes := map[string]string{"country": q.Get("country")}

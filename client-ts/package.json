@@ -1,0 +1,16 @@
+{
+  "name": "flagpole-client",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "tsc --noEmit && node --test \"**/*.test.ts\"",
+    "demo": "node demo/server.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

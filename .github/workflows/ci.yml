@@ -17,9 +17,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # The TypeScript client runs on Node as it is, with no build step.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
       # Fast, and needs no database: a bad config file fails the build here.
       - name: Validate the config files
         run: go run ./cmd/flagpole validate configs
-      # Starts the containers in docker-compose.yml, then runs every test against them.
+      # Starts the containers in docker-compose.yml, then runs the Go tests
+      # against them and the TypeScript tests.
       - name: Run the tests
         run: make test

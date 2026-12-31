@@ -1,5 +1,6 @@
 .git
 web
+client-ts
 bin
 *.db
 *.db-wal
