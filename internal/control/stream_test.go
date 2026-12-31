@@ -1,8 +1,10 @@
 package control
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
@@ -76,4 +78,32 @@ func TestWithTheStreamEachStepReachesOnlyThePodsInItsStage(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// Every write wakes every streaming agent at the same moment. A hundred of
+// them, each a real agent with its own file, an hour between polls and a
+// server that asks the database for every request, must all hold each change
+// within five seconds. On the benchmark's 25-pod cluster some changes took
+// longer than that; this is the same code without the cluster.
+func TestAHundredAgentsWokenAtOnceAllGetTheChange(t *testing.T) {
+	defer func(was bool) { streamAgents = was }(streamAgents)
+	streamAgents = true
+	f := start(t)
+	put := func(value string) {
+		t.Helper()
+		if _, err := f.s.Put(ctx, "checkout", "timeout_ms", json.RawMessage(`{"type":"number"}`), json.RawMessage(value), "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("1")
+	files := f.startAgents(100, time.Hour, nil)
+	eventually(t, 20*time.Second, "every agent holds the first version", allHold(t, files, "1"))
+	slowest := time.Duration(0)
+	for i := 2; i <= 11; i++ {
+		put(strconv.Itoa(i))
+		sent := time.Now()
+		eventually(t, 5*time.Second, "all 100 agents hold the change", allHold(t, files, strconv.Itoa(i)))
+		slowest = max(slowest, time.Since(sent))
+	}
+	t.Logf("10 changes, 100 agents: the slowest reached every agent in %v", slowest.Round(time.Millisecond))
 }

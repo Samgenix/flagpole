@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# The three benchmarks, one after the other, about an hour and a quarter in all:
+# The four benchmarks, one after the other, about two and a half hours in all:
 #   1. database queries per poll, against the Postgres from `make up`;
 #   2. propagation time at growing fleet sizes, on a kind cluster this script
 #      creates and deletes (named flagpole-bench, on its own ports);
-#   3. pod start time with and without the snapshot, on the same cluster.
+#   3. pod start time with and without the snapshot, on the same cluster;
+#   4. propagation time again in pull mode and in push mode, with what each
+#      costs the server, on the same cluster.
 # Raw results go to bench/results/*.json, and a chart is drawn beside each.
 # What each one measures, and how, is in the "method" field of its JSON file.
 set -euo pipefail
@@ -25,6 +27,9 @@ go run ./bench propagation -cluster "$CLUSTER" -server "$SERVER"
 
 echo "3. Pod start time"
 go run ./bench startup -cluster "$CLUSTER" -server "$SERVER"
+
+echo "4. Push against pull"
+go run ./bench propagation -cluster "$CLUSTER" -server "$SERVER" -sizes 5,10,25 -modes pull,push -costs -every 10ms -out push-vs-pull.json
 
 go run ./bench plot
 echo "Results and charts are in bench/results/"

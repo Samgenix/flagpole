@@ -3,12 +3,13 @@
 // takes to start. Each measurement writes its raw results as JSON to
 // bench/results, and "plot" draws a chart beside each file.
 //
-//	go run ./bench propagation   (needs the kind cluster from scripts/bench.sh)
+//	go run ./bench propagation   (needs the kind cluster from scripts/bench.sh;
+//	                              with -modes pull,push -costs it measures push against pull)
 //	go run ./bench queries       (needs `make up`)
 //	go run ./bench startup       (needs the kind cluster from scripts/bench.sh)
 //	go run ./bench plot
 //
-// `make bench` runs all four.
+// `make bench` runs all of them.
 package main
 
 import (

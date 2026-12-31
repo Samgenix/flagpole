@@ -1,0 +1,620 @@
+# Load on the kind node during the repeat of the 25-pod push run (push-25-repeat.json), 2026-12-31.
+# Written by a shell loop, every 5 seconds: the time, then inside the node container /proc/loadavg,
+# MemAvailable and Dirty from /proc/meminfo, and the 'some' lines of /proc/pressure/io, memory and cpu, in that order.
+# The Docker VM has 10 CPUs. The agents were restarted from 18:10:57, the timed changes ran from 18:12:32 to 18:16:46.
+18:10:54
+22.49 42.23 25.70 4/2585 52531
+MemAvailable:    2297328 kB
+Dirty:               236 kB
+some avg10=0.07 avg60=2.01 avg300=3.47 total=601805916
+some avg10=0.02 avg60=0.86 avg300=1.94 total=323430037
+some avg10=5.51 avg60=23.12 avg300=32.24 total=4997405908
+18:10:59
+25.82 42.59 25.91 124/2602 52713
+MemAvailable:    2281008 kB
+Dirty:              1424 kB
+some avg10=0.55 avg60=1.91 avg300=3.42 total=601938445
+some avg10=0.37 avg60=0.85 avg300=1.91 total=323543542
+some avg10=21.70 avg60=24.54 avg300=32.35 total=5001236125
+18:11:06
+32.64 43.73 26.37 148/3152 54747
+MemAvailable:    2034768 kB
+Dirty:              3812 kB
+some avg10=3.38 avg60=2.34 avg300=3.47 total=602399646
+some avg10=1.08 avg60=0.93 avg300=1.90 total=323707892
+some avg10=56.36 avg60=32.09 avg300=33.78 total=5007009984
+18:11:13
+46.66 46.36 27.41 69/3317 55582
+MemAvailable:    1923556 kB
+Dirty:              5724 kB
+some avg10=4.18 avg60=2.59 avg300=3.50 total=602765334
+some avg10=1.70 avg60=1.09 avg300=1.92 total=323884739
+some avg10=66.60 avg60=36.54 avg300=34.70 total=5011659657
+18:11:19
+48.77 46.80 27.65 44/3263 57199
+MemAvailable:    1997924 kB
+Dirty:               400 kB
+some avg10=5.43 avg60=2.94 avg300=3.56 total=603195173
+some avg10=1.62 avg60=1.12 avg300=1.91 total=323982150
+some avg10=70.36 avg60=39.21 avg300=35.29 total=5015823071
+18:11:25
+48.95 46.87 27.78 88/3432 58159
+MemAvailable:    1879732 kB
+Dirty:              1512 kB
+some avg10=5.54 avg60=3.20 avg300=3.61 total=603535955
+some avg10=1.46 avg60=1.14 avg300=1.90 total=324088041
+some avg10=70.61 avg60=42.26 avg300=36.03 total=5020014722
+18:11:30
+49.27 46.97 27.92 149/3324 59207
+MemAvailable:    1904168 kB
+Dirty:               192 kB
+some avg10=4.90 avg60=3.36 avg300=3.63 total=603877403
+some avg10=1.15 avg60=1.12 avg300=1.87 total=324188202
+some avg10=70.71 avg60=45.75 avg300=36.96 total=5024452281
+18:11:37
+72.95 51.92 29.62 85/3345 59599
+MemAvailable:    1919792 kB
+Dirty:               700 kB
+some avg10=6.96 avg60=3.96 avg300=3.76 total=604548502
+some avg10=2.07 avg60=1.33 avg300=1.90 total=324440569
+some avg10=77.48 avg60=49.62 avg300=37.97 total=5030099297
+18:11:43
+76.88 53.08 30.12 37/3281 61132
+MemAvailable:    1949788 kB
+Dirty:                64 kB
+some avg10=7.46 avg60=4.37 avg300=3.85 total=604981407
+some avg10=2.19 avg60=1.42 avg300=1.91 total=324579360
+some avg10=76.78 avg60=52.15 avg300=38.75 total=5034208826
+18:11:49
+76.28 53.70 30.56 110/3325 61673
+MemAvailable:    1927536 kB
+Dirty:              2116 kB
+some avg10=8.66 avg60=4.80 avg300=3.95 total=605555864
+some avg10=2.96 avg60=1.62 avg300=1.95 total=324885856
+some avg10=76.95 avg60=53.76 avg300=39.27 total=5038870599
+18:11:55
+73.37 53.47 30.61 52/3192 62417
+MemAvailable:    1989780 kB
+Dirty:                 0 kB
+some avg10=7.48 avg60=4.91 avg300=3.99 total=605897878
+some avg10=2.71 avg60=1.71 avg300=1.96 total=324989542
+some avg10=71.99 avg60=55.05 avg300=39.85 total=5042548245
+18:12:00
+71.02 53.32 30.68 133/3139 62646
+MemAvailable:    2003252 kB
+Dirty:               604 kB
+some avg10=6.74 avg60=5.01 avg300=4.03 total=606244927
+some avg10=2.41 avg60=1.74 avg300=1.97 total=325144869
+some avg10=67.40 avg60=55.79 avg300=40.32 total=5046129000
+18:12:06
+65.50 52.46 30.53 15/3153 62732
+MemAvailable:    1993180 kB
+Dirty:               868 kB
+some avg10=4.39 avg60=4.69 avg300=3.98 total=606375014
+some avg10=1.57 avg60=1.64 avg300=1.94 total=325205361
+some avg10=47.83 avg60=53.11 avg300=40.07 total=5047100082
+18:12:11
+60.73 51.69 30.40 3/3135 62784
+MemAvailable:    2011260 kB
+Dirty:               908 kB
+some avg10=3.54 avg60=4.52 avg300=3.96 total=606469107
+some avg10=1.53 avg60=1.63 avg300=1.93 total=325256182
+some avg10=42.10 avg60=51.70 avg300=39.96 total=5048279347
+18:12:16
+51.69 50.06 30.09 421/3242 62857
+MemAvailable:    1953772 kB
+Dirty:              1064 kB
+some avg10=2.06 avg60=3.94 avg300=3.85 total=606719822
+some avg10=0.82 avg60=1.40 avg300=1.87 total=325396588
+some avg10=51.56 avg60=50.51 avg300=40.10 total=5054340048
+18:12:29
+85.85 57.45 32.72 259/3131 62868
+MemAvailable:    2081812 kB
+Dirty:               216 kB
+some avg10=7.79 avg60=5.01 avg300=4.08 total=607774979
+some avg10=4.24 avg60=2.12 avg300=2.01 total=325972856
+some avg10=73.77 avg60=55.71 avg300=41.51 total=5061651407
+18:12:36
+92.11 59.22 33.42 337/3148 62893
+MemAvailable:    2065504 kB
+Dirty:               152 kB
+some avg10=6.14 avg60=5.05 avg300=4.12 total=608215896
+some avg10=4.20 avg60=2.36 avg300=2.07 total=326329329
+some avg10=84.30 avg60=60.27 avg300=42.88 total=5068613798
+18:12:44
+114.09 65.05 35.60 222/3153 62946
+MemAvailable:    2117824 kB
+Dirty:               312 kB
+some avg10=7.75 avg60=5.52 avg300=4.24 total=608848794
+some avg10=4.74 avg60=2.67 avg300=2.14 total=326753240
+some avg10=87.65 avg60=63.28 avg300=43.88 total=5075260338
+18:12:50
+124.81 68.09 36.74 217/3165 62984
+MemAvailable:    2111532 kB
+Dirty:              1200 kB
+some avg10=7.46 avg60=5.64 avg300=4.29 total=609357723
+some avg10=3.92 avg60=2.70 avg300=2.16 total=326938676
+some avg10=88.41 avg60=65.75 avg300=44.81 total=5080341669
+18:12:56
+126.59 69.40 37.33 119/3164 63085
+MemAvailable:    2074908 kB
+Dirty:              1788 kB
+some avg10=7.16 avg60=5.74 avg300=4.34 total=609753936
+some avg10=4.25 avg60=2.89 avg300=2.21 total=327319788
+some avg10=88.28 avg60=67.90 avg300=45.70 total=5085297706
+18:13:02
+124.06 69.83 37.64 62/3167 63222
+MemAvailable:    2052372 kB
+Dirty:              2100 kB
+some avg10=7.99 avg60=6.02 avg300=4.43 total=610320723
+some avg10=4.02 avg60=2.99 avg300=2.25 total=327515255
+some avg10=82.90 avg60=68.72 avg300=46.33 total=5089526360
+18:13:07
+124.94 70.91 38.16 114/3181 63347
+MemAvailable:    2018568 kB
+Dirty:              2256 kB
+some avg10=8.24 avg60=6.32 avg300=4.53 total=610824211
+some avg10=3.35 avg60=2.96 avg300=2.25 total=327667432
+some avg10=84.74 avg60=70.43 avg300=47.15 total=5094507598
+18:13:13
+124.86 71.79 38.62 15/3170 63970
+MemAvailable:    2059436 kB
+Dirty:               776 kB
+some avg10=7.27 avg60=6.24 avg300=4.53 total=611128349
+some avg10=2.75 avg60=2.86 avg300=2.24 total=327784821
+some avg10=80.56 avg60=70.56 avg300=47.50 total=5098288668
+18:13:18
+115.26 70.68 38.44 32/3170 64350
+MemAvailable:    2030992 kB
+Dirty:              1316 kB
+some avg10=5.50 avg60=5.96 avg300=4.51 total=611354741
+some avg10=2.12 avg60=2.72 avg300=2.22 total=327863622
+some avg10=63.79 avg60=67.92 avg300=47.40 total=5100567442
+18:13:24
+103.83 69.68 38.46 26/3162 64414
+MemAvailable:    2007888 kB
+Dirty:              1556 kB
+some avg10=4.73 avg60=5.77 avg300=4.50 total=611558689
+some avg10=1.85 avg60=2.61 avg300=2.21 total=327979483
+some avg10=54.81 avg60=65.80 avg300=47.37 total=5102986302
+18:13:29
+96.71 68.77 38.33 35/3162 64465
+MemAvailable:    1983384 kB
+Dirty:              1360 kB
+some avg10=4.09 avg60=5.59 avg300=4.48 total=611722605
+some avg10=1.57 avg60=2.51 avg300=2.19 total=328061676
+some avg10=60.21 avg60=66.14 avg300=47.69 total=5106585524
+18:13:35
+89.61 67.76 38.17 16/3163 64532
+MemAvailable:    1981412 kB
+Dirty:              1604 kB
+some avg10=10.21 avg60=6.58 avg300=4.71 total=612701449
+some avg10=1.31 avg60=2.36 avg300=2.17 total=328128936
+some avg10=46.53 avg60=62.89 avg300=47.38 total=5107578239
+18:13:40
+84.04 66.97 38.07 16/3173 64600
+MemAvailable:    1991996 kB
+Dirty:              1612 kB
+some avg10=8.41 avg60=6.53 avg300=4.73 total=613081007
+some avg10=1.19 avg60=2.23 avg300=2.14 total=328204647
+some avg10=40.82 avg60=59.96 avg300=47.06 total=5109585135
+18:13:45
+78.83 66.17 37.97 5/3162 64647
+MemAvailable:    1983952 kB
+Dirty:               344 kB
+some avg10=6.23 avg60=6.23 avg300=4.70 total=613213774
+some avg10=0.95 avg60=2.12 avg300=2.12 total=328254553
+some avg10=33.41 avg60=57.34 avg300=46.68 total=5110409830
+18:13:50
+76.60 65.92 38.04 9/3163 64720
+MemAvailable:    2009416 kB
+Dirty:               508 kB
+some avg10=5.04 avg60=5.96 avg300=4.67 total=613426188
+some avg10=0.85 avg60=1.98 avg300=2.09 total=328341882
+some avg10=35.31 avg60=55.23 avg300=46.44 total=5112522860
+18:13:56
+70.70 64.87 37.85 2/3163 64786
+MemAvailable:    2018616 kB
+Dirty:               544 kB
+some avg10=3.25 avg60=5.49 avg300=4.59 total=613515002
+some avg10=0.83 avg60=1.89 avg300=2.07 total=328398586
+some avg10=24.45 avg60=51.06 avg300=45.72 total=5113065126
+18:14:01
+72.81 65.41 38.17 157/3181 64817
+MemAvailable:    2019240 kB
+Dirty:               596 kB
+some avg10=3.16 avg60=5.25 avg300=4.56 total=613713007
+some avg10=1.05 avg60=1.83 avg300=2.05 total=328525879
+some avg10=46.01 avg60=52.82 avg300=46.20 total=5117659176
+18:14:07
+78.11 66.63 38.71 14/3182 64900
+MemAvailable:    2012080 kB
+Dirty:               768 kB
+some avg10=3.42 avg60=5.10 avg300=4.54 total=613985695
+some avg10=2.11 avg60=2.00 avg300=2.09 total=328746514
+some avg10=53.15 avg60=53.93 avg300=46.58 total=5121267568
+18:14:13
+79.38 67.08 39.01 1/3171 64958
+MemAvailable:    1995416 kB
+Dirty:               244 kB
+some avg10=3.46 avg60=5.00 avg300=4.52 total=614161260
+some avg10=1.89 avg60=1.97 avg300=2.08 total=328822798
+some avg10=57.40 avg60=54.73 avg300=46.85 total=5124039756
+18:14:18
+75.83 66.55 38.99 4/3173 65035
+MemAvailable:    2003948 kB
+Dirty:               756 kB
+some avg10=3.16 avg60=4.78 avg300=4.49 total=614350562
+some avg10=1.63 avg60=1.91 avg300=2.06 total=328927395
+some avg10=44.38 avg60=52.12 avg300=46.45 total=5125800877
+18:14:24
+67.15 65.00 38.78 16/3173 65101
+MemAvailable:    2007024 kB
+Dirty:               972 kB
+some avg10=2.27 avg60=4.45 avg300=4.42 total=614435823
+some avg10=1.19 avg60=1.79 avg300=2.03 total=328993146
+some avg10=38.04 avg60=50.16 avg300=46.14 total=5127614940
+18:14:29
+64.10 64.40 38.73 24/3183 65161
+MemAvailable:    2000560 kB
+Dirty:               988 kB
+some avg10=1.70 avg60=4.19 avg300=4.37 total=614567323
+some avg10=0.98 avg60=1.70 avg300=2.01 total=329066569
+some avg10=36.56 avg60=49.03 avg300=45.96 total=5129571447
+18:14:35
+66.81 64.96 39.05 27/3177 65219
+MemAvailable:    2006280 kB
+Dirty:               904 kB
+some avg10=3.82 avg60=4.37 avg300=4.40 total=614974049
+some avg10=3.13 avg60=2.03 avg300=2.07 total=329379392
+some avg10=51.95 avg60=50.88 avg300=46.41 total=5133954725
+18:14:40
+75.48 66.79 39.78 1/3175 65291
+MemAvailable:    2003176 kB
+Dirty:              1104 kB
+some avg10=4.86 avg60=4.53 avg300=4.43 total=615273946
+some avg10=2.35 avg60=1.96 avg300=2.05 total=329457051
+some avg10=63.62 avg60=53.37 avg300=47.03 total=5137725123
+18:14:46
+69.91 65.78 39.59 5/3177 65359
+MemAvailable:    1992140 kB
+Dirty:               332 kB
+some avg10=4.24 avg60=4.39 avg300=4.40 total=615563016
+some avg10=1.29 avg60=1.78 avg300=2.01 total=329494373
+some avg10=39.30 avg60=49.30 avg300=46.29 total=5138148020
+18:14:51
+66.16 65.07 39.50 2/3175 65413
+MemAvailable:    1991000 kB
+Dirty:               408 kB
+some avg10=17.73 avg60=7.00 avg300=4.96 total=617332563
+some avg10=1.49 avg60=1.79 avg300=2.01 total=329602124
+some avg10=36.84 avg60=48.16 avg300=46.09 total=5139740818
+18:14:56
+61.34 64.09 39.32 12/3176 65481
+MemAvailable:    1986604 kB
+Dirty:               420 kB
+some avg10=10.75 avg60=6.56 avg300=4.90 total=617452204
+some avg10=0.81 avg60=1.62 avg300=1.97 total=329626576
+some avg10=24.69 avg60=44.56 avg300=45.36 total=5140150896
+18:15:01
+56.75 63.09 39.13 162/3230 65525
+MemAvailable:    1970896 kB
+Dirty:               576 kB
+some avg10=7.22 avg60=6.19 avg300=4.86 total=617685803
+some avg10=1.10 avg60=1.59 avg300=1.96 total=329772842
+some avg10=35.62 avg60=44.63 avg300=45.35 total=5143653376
+18:15:08
+65.01 64.70 39.78 5/3175 65603
+MemAvailable:    1982528 kB
+Dirty:               708 kB
+some avg10=5.41 avg60=5.92 avg300=4.83 total=617877242
+some avg10=1.14 avg60=1.57 avg300=1.94 total=329838898
+some avg10=37.87 avg60=44.65 avg300=45.35 total=5145582170
+18:15:13
+59.81 63.62 39.57 9/3190 65652
+MemAvailable:    1999348 kB
+Dirty:               732 kB
+some avg10=3.62 avg60=5.54 avg300=4.76 total=617905511
+some avg10=0.76 avg60=1.46 avg300=1.92 total=329856638
+some avg10=27.12 avg60=42.12 avg300=44.81 total=5145834638
+18:15:18
+56.46 62.87 39.45 14/3174 65726
+MemAvailable:    1997772 kB
+Dirty:               580 kB
+some avg10=1.99 avg60=5.01 avg300=4.66 total=617941320
+some avg10=0.42 avg60=1.32 avg300=1.88 total=329888890
+some avg10=17.32 avg60=38.63 avg300=44.00 total=5146225934
+18:15:23
+52.90 62.02 39.31 4/3174 65793
+MemAvailable:    1990368 kB
+Dirty:               660 kB
+some avg10=1.33 avg60=4.69 avg300=4.60 total=617981839
+some avg10=0.28 avg60=1.24 avg300=1.85 total=329907628
+some avg10=13.52 avg60=36.53 avg300=43.48 total=5146601799
+18:15:29
+59.16 62.97 39.85 103/3200 65841
+MemAvailable:    1976360 kB
+Dirty:               656 kB
+some avg10=1.21 avg60=4.34 avg300=4.52 total=618090800
+some avg10=0.51 avg60=1.18 avg300=1.83 total=330085455
+some avg10=15.67 avg60=34.67 avg300=42.94 total=5148838219
+18:15:34
+61.07 63.30 40.08 4/3174 65907
+MemAvailable:    2000280 kB
+Dirty:               668 kB
+some avg10=1.87 avg60=4.18 avg300=4.48 total=618246817
+some avg10=1.52 avg60=1.35 avg300=1.85 total=330166951
+some avg10=42.09 avg60=38.54 avg300=43.60 total=5152317299
+18:15:40
+56.82 62.38 39.91 4/3173 65972
+MemAvailable:    2010892 kB
+Dirty:               688 kB
+some avg10=1.92 avg60=3.97 avg300=4.43 total=618387858
+some avg10=1.31 avg60=1.32 avg300=1.83 total=330255573
+some avg10=40.48 avg60=38.60 avg300=43.52 total=5154387467
+18:15:45
+52.43 61.38 39.71 3/3179 66022
+MemAvailable:    1993500 kB
+Dirty:               452 kB
+some avg10=1.76 avg60=3.81 avg300=4.39 total=618489439
+some avg10=1.17 avg60=1.30 avg300=1.82 total=330302246
+some avg10=32.35 avg60=37.20 avg300=43.15 total=5155199875
+18:15:50
+48.63 60.44 39.52 5/3179 66093
+MemAvailable:    2012656 kB
+Dirty:               836 kB
+some avg10=1.11 avg60=3.48 avg300=4.31 total=618550399
+some avg10=0.64 avg60=1.17 avg300=1.78 total=330329437
+some avg10=22.47 avg60=34.65 avg300=42.49 total=5155769413
+18:15:55
+45.14 59.52 39.34 11/3179 66161
+MemAvailable:    2009116 kB
+Dirty:               856 kB
+some avg10=1.07 avg60=3.32 avg300=4.26 total=618594477
+some avg10=0.43 avg60=1.10 avg300=1.76 total=330354626
+some avg10=19.12 avg60=33.19 avg300=42.07 total=5156310857
+18:16:01
+41.68 58.57 39.13 2/3179 66209
+MemAvailable:    1993280 kB
+Dirty:               872 kB
+some avg10=0.88 avg60=3.06 avg300=4.19 total=618668652
+some avg10=0.23 avg60=0.99 avg300=1.72 total=330368648
+some avg10=16.81 avg60=31.34 avg300=41.49 total=5157161352
+18:16:06
+38.83 57.69 38.96 2/3179 66277
+MemAvailable:    1987516 kB
+Dirty:              1140 kB
+some avg10=1.08 avg60=2.90 avg300=4.13 total=618770461
+some avg10=0.27 avg60=0.93 avg300=1.69 total=330414995
+some avg10=13.34 avg60=29.22 avg300=40.83 total=5157614503
+18:16:11
+44.04 58.46 39.31 13/3179 66326
+MemAvailable:    2004780 kB
+Dirty:               480 kB
+some avg10=0.91 avg60=2.74 avg300=4.08 total=618820692
+some avg10=0.54 avg60=0.93 avg300=1.68 total=330475187
+some avg10=23.87 avg60=30.13 avg300=40.86 total=5159742759
+18:16:16
+41.00 57.59 39.13 5/3181 66400
+MemAvailable:    1990788 kB
+Dirty:               776 kB
+some avg10=0.64 avg60=2.51 avg300=4.00 total=618864469
+some avg10=0.30 avg60=0.84 avg300=1.65 total=330506947
+some avg10=17.84 avg60=28.33 avg300=40.26 total=5160082184
+18:16:21
+38.11 56.72 38.94 9/3224 66480
+MemAvailable:    1983064 kB
+Dirty:               900 kB
+some avg10=0.73 avg60=2.41 avg300=3.96 total=618944468
+some avg10=0.35 avg60=0.82 avg300=1.63 total=330559363
+some avg10=17.86 avg60=27.66 avg300=39.95 total=5160984342
+18:16:27
+35.06 55.78 38.73 9/3212 66536
+MemAvailable:    1979128 kB
+Dirty:               904 kB
+some avg10=0.70 avg60=2.25 avg300=3.89 total=618984686
+some avg10=0.19 avg60=0.74 avg300=1.60 total=330572171
+some avg10=12.37 avg60=25.60 avg300=39.26 total=5161184189
+18:16:32
+32.33 54.87 38.53 10/3215 66609
+MemAvailable:    1983128 kB
+Dirty:               920 kB
+some avg10=0.56 avg60=2.06 avg300=3.82 total=619022324
+some avg10=0.10 avg60=0.67 avg300=1.57 total=330600339
+some avg10=10.07 avg60=23.86 avg300=38.61 total=5161649605
+18:16:37
+29.91 53.99 38.33 4/3199 66658
+MemAvailable:    1995976 kB
+Dirty:               956 kB
+some avg10=0.52 avg60=1.96 avg300=3.77 total=619075062
+some avg10=0.21 avg60=0.66 avg300=1.55 total=330631429
+some avg10=9.57 avg60=22.87 avg300=38.20 total=5162067094
+18:16:42
+27.51 53.09 38.13 10/3204 66736
+MemAvailable:    1970900 kB
+Dirty:               308 kB
+some avg10=0.47 avg60=1.81 avg300=3.70 total=619129340
+some avg10=0.11 avg60=0.60 avg300=1.52 total=330665224
+some avg10=9.85 avg60=21.65 avg300=37.62 total=5162645471
+18:16:47
+25.31 52.21 37.92 7/3210 66810
+MemAvailable:    1968452 kB
+Dirty:               464 kB
+some avg10=0.49 avg60=1.72 avg300=3.66 total=619212459
+some avg10=0.07 avg60=0.56 avg300=1.50 total=330697010
+some avg10=9.04 avg60=20.71 avg300=37.21 total=5163370927
+18:16:52
+23.68 51.43 37.75 6/3209 66861
+MemAvailable:    1965184 kB
+Dirty:               592 kB
+some avg10=0.87 avg60=1.69 avg300=3.61 total=619284210
+some avg10=0.34 avg60=0.57 avg300=1.48 total=330748140
+some avg10=18.66 avg60=21.47 avg300=37.03 total=5164809080
+18:16:58
+21.86 50.59 37.55 3/3210 66929
+MemAvailable:    1966668 kB
+Dirty:               688 kB
+some avg10=0.99 avg60=1.62 avg300=3.56 total=619366050
+some avg10=0.18 avg60=0.51 avg300=1.45 total=330768901
+some avg10=14.98 avg60=20.39 avg300=36.48 total=5165269433
+18:17:03
+20.75 49.88 37.39 7/3210 66979
+MemAvailable:    1959364 kB
+Dirty:               692 kB
+some avg10=0.99 avg60=1.58 avg300=3.52 total=619434788
+some avg10=0.27 avg60=0.51 avg300=1.43 total=330809913
+some avg10=13.82 avg60=19.81 avg300=36.13 total=5165911354
+18:17:08
+21.89 49.63 37.38 4/3216 67053
+MemAvailable:    1985964 kB
+Dirty:               732 kB
+some avg10=0.85 avg60=1.49 avg300=3.46 total=619504006
+some avg10=0.27 avg60=0.49 avg300=1.41 total=330854336
+some avg10=15.21 avg60=19.62 avg300=35.76 total=5166952317
+18:17:13
+20.22 48.83 37.18 5/3216 67120
+MemAvailable:    1977544 kB
+Dirty:               248 kB
+some avg10=0.56 avg60=1.40 avg300=3.42 total=619558071
+some avg10=0.18 avg60=0.46 avg300=1.39 total=330875583
+some avg10=12.47 avg60=18.81 avg300=35.37 total=5167280429
+18:17:19
+34.04 50.75 37.93 178/3248 67174
+MemAvailable:    1944044 kB
+Dirty:               396 kB
+some avg10=2.39 avg60=1.67 avg300=3.42 total=619852670
+some avg10=1.68 avg60=0.72 avg300=1.42 total=331109618
+some avg10=32.27 avg60=21.88 avg300=35.57 total=5170716194
+18:17:25
+32.75 50.20 37.82 31/3225 67230
+MemAvailable:    1962312 kB
+Dirty:               548 kB
+some avg10=3.48 avg60=1.98 avg300=3.45 total=620184899
+some avg10=1.59 avg60=0.81 avg300=1.43 total=331223567
+some avg10=49.77 avg60=26.68 avg300=36.32 total=5175009823
+18:17:31
+30.37 49.42 37.63 14/3219 67293
+MemAvailable:    1969028 kB
+Dirty:               604 kB
+some avg10=2.48 avg60=1.88 avg300=3.41 total=620248404
+some avg10=1.06 avg60=0.75 avg300=1.41 total=331257224
+some avg10=36.50 avg60=25.60 avg300=35.96 total=5175604369
+18:17:36
+35.86 50.24 37.96 63/3238 67366
+MemAvailable:    1951292 kB
+Dirty:               624 kB
+some avg10=3.14 avg60=2.08 avg300=3.42 total=620502921
+some avg10=1.27 avg60=0.84 avg300=1.41 total=331386739
+some avg10=45.14 avg60=28.25 avg300=36.31 total=5179214147
+18:17:42
+33.87 49.59 37.82 3/3225 67432
+MemAvailable:    1967592 kB
+Dirty:              1020 kB
+some avg10=2.11 avg60=1.98 avg300=3.37 total=620579433
+some avg10=0.97 avg60=0.82 avg300=1.40 total=331429849
+some avg10=33.39 avg60=27.63 avg300=36.03 total=5180038901
+18:17:47
+31.56 48.85 37.64 4/3225 67486
+MemAvailable:    1966896 kB
+Dirty:               400 kB
+some avg10=1.89 avg60=1.95 avg300=3.35 total=620670962
+some avg10=0.79 avg60=0.80 avg300=1.38 total=331463889
+some avg10=29.05 avg60=27.25 avg300=35.83 total=5180984011
+18:17:52
+29.35 48.11 37.46 10/3224 67554
+MemAvailable:    1977792 kB
+Dirty:               348 kB
+some avg10=1.18 avg60=1.79 avg300=3.28 total=620738242
+some avg10=0.73 avg60=0.79 avg300=1.37 total=331518141
+some avg10=17.78 avg60=25.07 avg300=35.19 total=5181287173
+18:17:57
+27.08 47.33 37.26 5/3224 67603
+MemAvailable:    1966984 kB
+Dirty:               488 kB
+some avg10=0.94 avg60=1.71 avg300=3.25 total=620780723
+some avg10=0.49 avg60=0.74 avg300=1.35 total=331538092
+some avg10=15.84 avg60=24.23 avg300=34.88 total=5181832624
+18:18:02
+25.07 46.57 37.07 4/3228 67675
+MemAvailable:    1953544 kB
+Dirty:               788 kB
+some avg10=0.66 avg60=1.58 avg300=3.18 total=620860212
+some avg10=0.27 avg60=0.66 avg300=1.32 total=331569174
+some avg10=12.24 avg60=22.68 avg300=34.33 total=5182354001
+18:18:08
+23.55 45.90 36.91 26/3228 67746
+MemAvailable:    1961920 kB
+Dirty:               816 kB
+some avg10=0.92 avg60=1.57 avg300=3.16 total=620908131
+some avg10=0.18 avg60=0.62 avg300=1.30 total=331597959
+some avg10=10.96 avg60=21.77 avg300=33.97 total=5182691908
+18:18:13
+22.06 45.22 36.73 2/3235 67801
+MemAvailable:    1970816 kB
+Dirty:               924 kB
+some avg10=0.50 avg60=1.42 avg300=3.10 total=620954863
+some avg10=0.09 avg60=0.56 avg300=1.27 total=331635811
+some avg10=8.57 avg60=20.26 avg300=33.40 total=5183402887
+18:18:18
+21.33 44.68 36.61 3/3233 67875
+MemAvailable:    1963412 kB
+Dirty:               164 kB
+some avg10=0.39 avg60=1.31 avg300=3.04 total=620992554
+some avg10=0.05 avg60=0.51 avg300=1.25 total=331660878
+some avg10=8.78 avg60=19.30 avg300=32.93 total=5183627481
+18:18:23
+19.87 43.99 36.43 10/3234 67923
+MemAvailable:    1957084 kB
+Dirty:               716 kB
+some avg10=0.44 avg60=1.26 avg300=3.00 total=621058897
+some avg10=0.03 avg60=0.47 avg300=1.23 total=331685613
+some avg10=7.42 avg60=18.35 avg300=32.54 total=5183989608
+18:18:28
+18.36 43.28 36.24 10/3233 67992
+MemAvailable:    1953568 kB
+Dirty:               724 kB
+some avg10=0.51 avg60=1.20 avg300=2.96 total=621106268
+some avg10=0.01 avg60=0.43 avg300=1.20 total=331708456
+some avg10=6.72 avg60=17.20 avg300=32.01 total=5184269308
+18:18:33
+26.38 44.11 36.58 136/3237 68041
+MemAvailable:    1953664 kB
+Dirty:               732 kB
+some avg10=0.28 avg60=1.09 avg300=2.89 total=621137989
+some avg10=0.37 avg60=0.45 avg300=1.19 total=331765318
+some avg10=18.80 avg60=18.36 avg300=31.94 total=5185953867
+18:18:39
+24.27 43.38 36.38 7/3236 68108
+MemAvailable:    1962676 kB
+Dirty:               768 kB
+some avg10=0.51 avg60=1.08 avg300=2.87 total=621201855
+some avg10=0.72 avg60=0.52 avg300=1.20 total=331855630
+some avg10=34.07 avg60=21.45 avg300=32.41 total=5188729956
+18:18:44
+22.32 42.66 36.18 4/3236 68176
+MemAvailable:    1967476 kB
+Dirty:               928 kB
+some avg10=0.43 avg60=1.01 avg300=2.82 total=621245983
+some avg10=0.39 avg60=0.47 avg300=1.17 total=331888674
+some avg10=23.61 avg60=20.40 avg300=31.96 total=5189296261
+18:18:49
+20.70 41.98 36.00 5/3237 68227
+MemAvailable:    1972272 kB
+Dirty:               512 kB
+some avg10=0.43 avg60=0.98 avg300=2.78 total=621291633
+some avg10=0.26 avg60=0.44 avg300=1.16 total=331912524
+some avg10=17.59 avg60=19.44 avg300=31.60 total=5189593912
+18:18:54
+19.36 41.35 35.83 5/3235 68295
+MemAvailable:    1961644 kB
+Dirty:               532 kB
+some avg10=0.42 avg60=0.91 avg300=2.73 total=621325821
+some avg10=0.14 avg60=0.40 avg300=1.13 total=331933789
+some avg10=13.21 avg60=18.29 avg300=31.11 total=5190015602
+18:18:59
+17.81 40.66 35.64 20/3239 68362
+MemAvailable:    1958112 kB
+Dirty:               668 kB
+some avg10=0.23 avg60=0.83 avg300=2.68 total=621353662
+some avg10=0.26 avg60=0.39 avg300=1.12 total=331963217
+some avg10=11.75 avg60=17.48 avg300=30.67 total=5190594040

@@ -186,7 +186,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `make test`, `make kind-smoke`.
   - Depends on: T22.
 
-- [ ] **T24: Push against pull, measured** (S)
+- [x] **T24: Push against pull, measured** (S)
   - The propagation benchmark in both modes at the same fleet sizes; queries per change and open connections.
   - Accept: JSON and chart in `bench/results/`; README table copied from it.
   - Verify: `make bench`.

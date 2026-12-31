@@ -10,6 +10,32 @@
 
 Largest fleet: did not go to 50 pods: the Docker VM had 1644 MB of memory available, 25 more pods were expected to take about 625 MB, and the benchmark keeps 1500 MB free.
 
+### Push against pull ([push-vs-pull.json](push-vs-pull.json), 2026-12-31)
+
+Time for a change to reach every pod. "From sending" starts the clock just before the change is sent instead of when the server has answered.
+
+| Pods in the fleet | Mode | Changes timed | Fastest | Median (p50) | p90 | Slowest | Median from sending | Slowest from sending |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 5 | pull | 40 | 5.84 s | 8.91 s | 10.90 s | 11.61 s | 8.92 s | 11.63 s |
+| 10 | pull | 40 | 5.61 s | 9.26 s | 10.59 s | 12.12 s | 9.27 s | 12.13 s |
+| 25 | pull | 40 | 6.96 s | 10.61 s | 11.54 s | 12.18 s | 10.62 s | 12.20 s |
+| 5 | push | 40 | 0.01 s | 0.03 s | 0.05 s | 0.45 s | 0.04 s | 0.56 s |
+| 10 | push | 40 | 0.01 s | 0.03 s | 0.05 s | 0.07 s | 0.04 s | 0.07 s |
+| 25 | push | 40 | 0.03 s | 0.19 s | 2.91 s | 24.95 s | 0.24 s | 32.69 s |
+
+What each mode costs the server. An idle minute has no change. Per change is a minute with changes less the idle minute, divided by the changes.
+
+| Pods in the fleet | Mode | Streams open | TCP connections open | SQL statements, idle minute | Feed requests, idle minute | SQL statements per change | Feed requests per change |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 5 | pull | 0 | 6 | 67 | 58 | 13.6 | 5 |
+| 10 | pull | 0 | 11 | 75 | 90 | 13.8 | 10 |
+| 25 | pull | 0 | 26 | 78 | 179 | 15.4 | 24.2 |
+| 5 | push | 5 | 11 | 62 | 60 | 12.4 | 7.2 |
+| 10 | push | 10 | 21 | 70 | 90 | 11 | 14.2 |
+| 25 | push | 25 | 51 | 70 | 181 | 10.6 | 34.8 |
+
+Largest fleet: every requested size was measured; a one-node kind cluster runs at most 110 pods, and about 15 of them are the cluster's own and the platform's.
+
 ### Database queries per poll ([queries.json](queries.json), 2026-12-31)
 
 | Workload | Simulated agents | Feed cache | Cursor | Polls | SQL statements | Statements per poll | Versions returned per poll |

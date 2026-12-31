@@ -1,0 +1,26 @@
+17:15:27 scaling to 5 pods
+17:24:55 pull, 5 pods: {N:40 Min:5.84 P50:8.913 P90:10.905 P99:11.614 Max:11.614}
+17:27:11 pull, 5 pods: {IdleStatements:67 IdleRequests:58 BusyStatements:135 BusyRequests:83 ChangesInMinute:5 StreamsOpen:0 ConnectionsOpen:6 ConnectionsRange:[6 6] StatementsPerChange:13.6 RequestsPerChange:5}
+17:27:11 wrote bench/results/push-vs-pull.json
+17:27:12 scaling to 10 pods
+17:36:32 pull, 10 pods: {N:40 Min:5.607 P50:9.262 P90:10.589 P99:12.118 Max:12.118}
+17:38:47 pull, 10 pods: {IdleStatements:75 IdleRequests:90 BusyStatements:144 BusyRequests:140 ChangesInMinute:5 StreamsOpen:0 ConnectionsOpen:11 ConnectionsRange:[11 11] StatementsPerChange:13.8 RequestsPerChange:10}
+17:38:47 wrote bench/results/push-vs-pull.json
+17:38:47 scaling to 25 pods
+17:48:40 pull, 25 pods: {N:40 Min:6.96 P50:10.61 P90:11.537 P99:12.183 Max:12.183}
+17:50:55 pull, 25 pods: {IdleStatements:78 IdleRequests:179 BusyStatements:155 BusyRequests:300 ChangesInMinute:5 StreamsOpen:0 ConnectionsOpen:26 ConnectionsRange:[26 26] StatementsPerChange:15.4 RequestsPerChange:24.2}
+17:50:55 wrote bench/results/push-vs-pull.json
+17:50:55 restarting the agents with -stream at 5 pods
+17:51:34 scaling to 5 pods
+17:54:44 push, 5 pods: {N:40 Min:0.014 P50:0.03 P90:0.053 P99:0.451 Max:0.451}
+17:56:59 push, 5 pods: {IdleStatements:62 IdleRequests:60 BusyStatements:124 BusyRequests:96 ChangesInMinute:5 StreamsOpen:5 ConnectionsOpen:11 ConnectionsRange:[11 11] StatementsPerChange:12.4 RequestsPerChange:7.2}
+17:56:59 wrote bench/results/push-vs-pull.json
+17:57:00 scaling to 10 pods
+17:59:48 push, 10 pods: {N:40 Min:0.014 P50:0.033 P90:0.047 P99:0.066 Max:0.066}
+18:02:03 push, 10 pods: {IdleStatements:70 IdleRequests:90 BusyStatements:125 BusyRequests:161 ChangesInMinute:5 StreamsOpen:10 ConnectionsOpen:21 ConnectionsRange:[21 21] StatementsPerChange:11 RequestsPerChange:14.2}
+18:02:03 wrote bench/results/push-vs-pull.json
+18:02:04 scaling to 25 pods
+18:07:29 push, 25 pods: {N:40 Min:0.031 P50:0.188 P90:2.907 P99:24.954 Max:24.954}
+18:09:48 push, 25 pods: {IdleStatements:70 IdleRequests:181 BusyStatements:123 BusyRequests:355 ChangesInMinute:5 StreamsOpen:25 ConnectionsOpen:51 ConnectionsRange:[51 51] StatementsPerChange:10.6 RequestsPerChange:34.8}
+18:09:48 wrote bench/results/push-vs-pull.json
+18:09:48 wrote bench/results/push-vs-pull.json

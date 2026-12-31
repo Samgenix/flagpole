@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -136,6 +137,32 @@ func plot() {
 		c.save("propagation.svg")
 	}
 
+	var pp PropagationResult
+	if load("push-vs-pull.json", &pp) && len(pp.Sizes) > 0 {
+		var groups []string
+		var values [][]float64
+		var notes [][]string
+		top := 0.0
+		for _, s := range pp.Sizes {
+			g := slices.Index(groups, fmt.Sprint(s.Pods))
+			if g < 0 {
+				g = len(groups)
+				groups, values, notes = append(groups, fmt.Sprint(s.Pods)), append(values, []float64{0, 0}), append(notes, []string{"", ""})
+			}
+			i := 0
+			if s.Mode == "push" {
+				i = 1
+			}
+			values[g][i], notes[g][i] = s.Stats.P50, fmt.Sprintf("%.2f s", s.Stats.P50)
+			top = max(top, s.Stats.P50)
+		}
+		c := newChart("Time for a change to reach every pod: pull and push",
+			fmt.Sprintf("median of %d changes per fleet size and mode; one-node kind cluster, %s, Docker with %.1f GB", pp.Sizes[0].Changes, strings.Split(pp.Meta.Machine, ",")[0], pp.Meta.DockerMemGB),
+			"seconds", float64(int(top/4)+1)*4, 4)
+		c.bars("pods in the fleet (each with its own agent)", groups, []string{"pull: a poll every 10 seconds", "push: -stream (hatched)"}, values, notes)
+		c.save("push-vs-pull.svg")
+	}
+
 	var q QueriesResult
 	if load("queries.json", &q) {
 		for _, changing := range []bool{false, true} {
@@ -212,6 +239,29 @@ func summary() {
 			fmt.Fprintf(&b, "| %d | %d | %.2f s | %.2f s | %.2f s | %.2f s | %.2f s |\n", s.Pods, s.Stats.N, s.Stats.Min, s.Stats.P50, s.Stats.P90, s.Stats.P99, s.Stats.Max)
 		}
 		fmt.Fprintf(&b, "\nLargest fleet: %s.\n", p.Stopped)
+	}
+
+	var pp PropagationResult
+	if load("push-vs-pull.json", &pp) {
+		fmt.Fprintf(&b, "\n### Push against pull ([push-vs-pull.json](push-vs-pull.json), %s)\n\n", pp.Meta.Date[:10])
+		b.WriteString("Time for a change to reach every pod. \"From sending\" starts the clock just before the change is sent instead of when the server has answered.\n\n")
+		b.WriteString("| Pods in the fleet | Mode | Changes timed | Fastest | Median (p50) | p90 | Slowest | Median from sending | Slowest from sending |\n|---:|---|---:|---:|---:|---:|---:|---:|---:|\n")
+		for _, s := range pp.Sizes {
+			fmt.Fprintf(&b, "| %d | %s | %d | %.2f s | %.2f s | %.2f s | %.2f s |", s.Pods, s.Mode, s.Stats.N, s.Stats.Min, s.Stats.P50, s.Stats.P90, s.Stats.Max)
+			if s.FromSendStats != nil {
+				fmt.Fprintf(&b, " %.2f s | %.2f s |\n", s.FromSendStats.P50, s.FromSendStats.Max)
+			} else {
+				b.WriteString(" | |\n")
+			}
+		}
+		b.WriteString("\nWhat each mode costs the server. An idle minute has no change. Per change is a minute with changes less the idle minute, divided by the changes.\n\n")
+		b.WriteString("| Pods in the fleet | Mode | Streams open | TCP connections open | SQL statements, idle minute | Feed requests, idle minute | SQL statements per change | Feed requests per change |\n|---:|---|---:|---:|---:|---:|---:|---:|\n")
+		for _, s := range pp.Sizes {
+			if c := s.Cost; c != nil {
+				fmt.Fprintf(&b, "| %d | %s | %d | %d | %d | %d | %s | %s |\n", s.Pods, s.Mode, c.StreamsOpen, c.ConnectionsOpen, c.IdleStatements, c.IdleRequests, trim(c.StatementsPerChange), trim(c.RequestsPerChange))
+			}
+		}
+		fmt.Fprintf(&b, "\nLargest fleet: %s.\n", pp.Stopped)
 	}
 
 	var q QueriesResult

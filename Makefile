@@ -70,7 +70,7 @@ kind-smoke-badconfig:
 failure-tests:
 	CLUSTER=flagpole-failure SERVER_PORT=28080 PAGE_PORT=23000 ./scripts/failure-tests.sh
 
-# The benchmarks behind the numbers in the README; about an hour and a quarter.
+# The benchmarks behind the numbers in the README; about two and a half hours.
 # Results and charts are written to bench/results/.
 bench:
 	CLUSTER=flagpole-bench SERVER_PORT=28081 PAGE_PORT=23001 ./scripts/bench.sh

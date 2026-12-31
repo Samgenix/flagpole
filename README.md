@@ -132,7 +132,7 @@ make failure-tests
 make bench
 ```
 
-`make failure-tests` takes about nine minutes and `make bench` about an hour and a quarter. To run each part by hand on your own machine without Kubernetes (the server, an agent, the clients, a staged rollout, the exposure pipeline), follow [docs/walkthrough.md](docs/walkthrough.md).
+`make failure-tests` takes about nine minutes and `make bench` about two and a half hours. To run each part by hand on your own machine without Kubernetes (the server, an agent, the clients, a staged rollout, the exposure pipeline), follow [docs/walkthrough.md](docs/walkthrough.md).
 
 ## The portal
 
@@ -175,6 +175,42 @@ Script: [`bench/propagation.go`](bench/propagation.go) (`go run ./bench propagat
 - With 40 changes per size the 99th percentile is simply the slowest change.
 - 25 pods is the largest fleet measured. The benchmark stops growing the fleet when Docker would be left with less than 1,500 MB of memory: it did not go to 50 pods: the Docker VM had 1644 MB of memory available, 25 more pods were expected to take about 625 MB, and the benchmark keeps 1500 MB free.
 - This is the second run. In the first, the medians were 8.61 s, 9.34 s and 10.81 s, and one of the 40 changes at 25 pods took 39.01 s; the cause was not found. That run then went on to 50 pods and Docker stopped answering. What is left of it is in [`propagation-attempt-1.log`](bench/results/propagation-attempt-1.log).
+
+### Push against pull
+
+The same benchmark, run again on the same day in both modes: all three sizes with agents that only poll, then all three with every agent started with `-stream`.
+
+![Median time for a change to reach every pod, pull and push, at 5, 10 and 25 pods](bench/results/push-vs-pull.svg)
+
+| Pods in the fleet | Mode | Changes timed | Fastest | Median (p50) | p90 | Slowest | Median from sending | Slowest from sending |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 5 | pull | 40 | 5.84 s | 8.91 s | 10.90 s | 11.61 s | 8.92 s | 11.63 s |
+| 10 | pull | 40 | 5.61 s | 9.26 s | 10.59 s | 12.12 s | 9.27 s | 12.13 s |
+| 25 | pull | 40 | 6.96 s | 10.61 s | 11.54 s | 12.18 s | 10.62 s | 12.20 s |
+| 5 | push | 40 | 0.01 s | 0.03 s | 0.05 s | 0.45 s | 0.04 s | 0.56 s |
+| 10 | push | 40 | 0.01 s | 0.03 s | 0.05 s | 0.07 s | 0.04 s | 0.07 s |
+| 25 | push | 40 | 0.03 s | 0.19 s | 2.91 s | 24.95 s | 0.24 s | 32.69 s |
+
+What each mode costs the server:
+
+| Pods in the fleet | Mode | Streams open | TCP connections open | SQL statements, idle minute | Feed requests, idle minute | SQL statements per change | Feed requests per change |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 5 | pull | 0 | 6 | 67 | 58 | 13.6 | 5 |
+| 10 | pull | 0 | 11 | 75 | 90 | 13.8 | 10 |
+| 25 | pull | 0 | 26 | 78 | 179 | 15.4 | 24.2 |
+| 5 | push | 5 | 11 | 62 | 60 | 12.4 | 7.2 |
+| 10 | push | 10 | 21 | 70 | 90 | 11 | 14.2 |
+| 25 | push | 25 | 51 | 70 | 181 | 10.6 | 34.8 |
+
+Script: [`bench/propagation.go`](bench/propagation.go) (`go run ./bench propagation -sizes 5,10,25 -modes pull,push -costs -every 10ms -out push-vs-pull.json`). Data: [`push-vs-pull.json`](bench/results/push-vs-pull.json); the run's log is [`push-vs-pull.log`](bench/results/push-vs-pull.log).
+
+- **Push is faster at the median, by a lot: 0.03 s against 8.91 s and 9.26 s at 5 and 10 pods, and 0.19 s against 10.61 s at 25.** What it costs is one more open connection per pod (the stream, beside the connection the polls reuse) and about 40% more feed requests per change. It saves no idle work: a streaming agent still polls every 10 seconds, because that poll is its health report, so the idle minute is the same in both modes. SQL statements per change are a little lower with push, because the pods woken together share one query.
+- **At 25 pods push was not reliably fast.** 14 of the 40 changes took longer than 0.3 s, 4 longer than 3 s, and the slowest 24.95 s, which is worse than the slowest pull change (12.18 s). In those changes the server itself was slow: it took up to 7.7 s just to store the change, and the agents' logs show feed requests giving up after their 5-second limit. A pod whose request fails waits a whole poll interval before it asks again, and in push mode every pod asks in the same instant, so one slow moment on the server delays the whole fleet where polling would have delayed a pod or two.
+- A second run of push at 25 pods ([`push-25-repeat.json`](bench/results/push-25-repeat.json)) had the same median, 0.20 s, with a p90 of 1.49 s and a slowest change of 4.72 s. During it the kind node's one-minute load average was between 18 and 127 on 10 CPUs ([`push-25-repeat-node-load.log`](bench/results/push-25-repeat-node-load.log)). The machine was at its limit at this size, as it was in V1. With the cluster taken away, the same stream code wakes 100 agents in one process and each change reaches all of them within the 5 seconds the test allows (`TestAHundredAgentsWokenAtOnceAllGetTheChange`). So the long tail is most likely the overloaded node, but that was not proven: there is no pull run with the load recorded to compare, and no larger machine to repeat it on.
+- The clock starts when the server's answer to the change arrives, as in V1. In push mode a pod can have the change before that, so "from sending" starts the clock just before the change is sent; the truth is between the two. The fleet list is read every 10 ms here (100 ms in V1), so 0.01 s is the smallest time this can show.
+- Costs are read from the server's `/metrics` over one minute without a change and one minute with five. The SQL counts include the health gate and the snapshot writer, and the feed requests include Kubernetes' own readiness probe of the server (one every 2 seconds); these are the same in both modes. One of the TCP connections is the benchmark's.
+- The portal was scaled to zero for this run to leave its memory to the fleet, and the pull medians are 0.4 to 0.5 s lower than in the V1 table above; the fleet list being read ten times as often accounts for at most 0.1 s of that.
+- Pull is still the default. `make bench` now runs this as a fourth step; here it was run by hand, alone, on a cluster made by the same `make kind-up`.
 
 ### Database queries per poll
 
@@ -224,13 +260,16 @@ Script: [`bench/startup.go`](bench/startup.go) (`go run ./bench startup`). Data:
 - *The cursor does not save database queries.* [Decision 26](DECISIONS.md) credited the cursor for making the feed cache work. The benchmark shows the cache saves just as many queries when every agent asks from the beginning. The cursor's measured effect is a smaller answer.
 - *The snapshot does not speed up a pod's start.* It exists so that a pod can start while the server is down, and that is all the measurement supports.
 - *A killed agent does not recover from the snapshot.* The specification says it does. The failure test shows it recovers from its own file, which survives in the pod; the snapshot is only used by a pod that has no file yet. [Decision 39](DECISIONS.md) has the details.
-- *"Within seconds" means about ten.* A change reaches the last pod after roughly one poll interval: medians of 9.4 to 11.0 seconds, slowest 12.8 seconds in the run reported above, and one unexplained 39-second change in the run before it.
+- *"Within seconds" means about ten, unless push is turned on.* With the default, pull, a change reaches the last pod after roughly one poll interval: medians of 9.4 to 11.0 seconds, slowest 12.8 seconds in the run reported above, and one unexplained 39-second change in the run before it. With `-stream` the median was 0.03 to 0.19 seconds.
+- *Push is not faster in every case.* At 25 pods, on a node that was overloaded, the slowest push change took 24.95 seconds against 12.18 for pull. Push makes every pod ask the server in the same instant, so a slow moment on the server reaches the whole fleet.
+- *Push does not make the server do less.* [Decision 4](DECISIONS.md) expected idle polls to be the waste that push removes. A streaming agent here keeps polling, so push adds a connection per pod and requests per change, and removes nothing.
 
 **What the failure tests do not cover.**
 
 - Postgres is never stopped in them. Agents and services do not talk to it, and in the demo cluster its data lives in the pod, so stopping it would delete every config. A real deployment needs a persistent volume and a tested restore.
 - A new pod needs the server or the object store. With both down it does not start; pods that are already running are not affected.
-- The server is one replica. The fleet list and the feed cache live in its memory, so running two would need a shared store first.
+- The server is one replica. The fleet list and the feed cache live in its memory, so running two would need a shared store first. The stream is the same: it only hears of writes made through its own server process.
+- Push was measured for changes that go to every pod at once. A staged rollout in push mode is covered by tests and the smoke test, not by a benchmark, and the health gate is no faster with it: a stage still waits for three reports ten seconds apart.
 - On a new cluster every agent is restarted once: the server takes longer to come up than the 60 seconds the agent's startup probe allows.
 
 **What is simplified.**
