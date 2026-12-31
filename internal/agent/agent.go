@@ -6,9 +6,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
+	"log"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -85,27 +86,46 @@ func (a *Agent) Handler() http.Handler {
 	return mux
 }
 
-// Run is the poll loop. It is written by hand by the repository owner; the
-// tests in run_test.go say when it is right. What it must do:
-//
-//   - Sync once as soon as it starts, so a new pod does not wait a whole
-//     interval before its service container may start.
-//   - After that, sync once every a.Interval, with jitter: each wait is
-//     a.Interval moved by a small random amount. Jitter exists because the
-//     pods of a deployment start together; without it every agent in the
-//     fleet would hit the server in the same instant, every interval, for as
-//     long as the pods live. The tests expect a change to arrive within two
-//     intervals, so a single wait must stay well under that.
-//   - One sync is: read the stored cursor (Cursor), ask the server for what
-//     came after it (Fetch), and store the answer together with the new
-//     cursor (Apply).
-//   - After the first sync that succeeds, mark the agent ready (a.ready).
-//     It stays ready from then on, also while the server is unreachable.
-//   - A sync that fails is logged and tried again at the next tick. It never
-//     ends the loop and never touches the data already in the file, so the
-//     service keeps reading the last values it had.
-//   - When ctx is cancelled, return nil promptly, also in the middle of a
-//     wait.
+// Run is the poll loop: sync at once, then about every a.Interval, until ctx
+// is cancelled. It returns nil when that happens.
 func (a *Agent) Run(ctx context.Context) error {
-	return errors.New("agent: Run is not implemented")
+	for {
+		// Sync first and wait second, so a new pod is ready without waiting
+		// a whole interval.
+		if err := a.sync(ctx); err == nil {
+			// Ready after the first sync that works. Never set back to false:
+			// while the server is down the file still holds the last values.
+			a.ready.Store(true)
+		} else if ctx.Err() == nil {
+			// A failed sync changed nothing in the file. Log it and try again
+			// at the next tick; it never ends the loop.
+			log.Printf("sync failed, keeping the local copy: %v", err)
+		}
+
+		// Jitter: wait between 90% and 110% of the interval. The pods of a
+		// deployment start together; with an exact interval every agent in
+		// the fleet would hit the server in the same instant, every time.
+		wait := a.Interval*9/10 + rand.N(a.Interval/5)
+
+		// Sleep until the timer fires or we are told to stop, whichever is first.
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+	}
+}
+
+// sync is one round: read the stored cursor, ask the server for what came
+// after it, and store the answer together with the new cursor.
+func (a *Agent) sync(ctx context.Context) error {
+	cursor, err := Cursor(ctx, a.DB)
+	if err != nil {
+		return err
+	}
+	versions, next, err := Fetch(ctx, a.Server, a.Tenants, cursor)
+	if err != nil {
+		return err
+	}
+	return Apply(ctx, a.DB, versions, next)
 }

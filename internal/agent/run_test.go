@@ -12,8 +12,7 @@ import (
 	"github.com/Samgenix/flagpole/internal/store/storetest"
 )
 
-// Tests for the hand-written poll loop, Agent.Run. Each one is skipped until
-// Run exists; delete the t.Skip lines to turn them on.
+// Tests for the poll loop, Agent.Run.
 
 // A short poll interval so the tests are fast. "Within one poll" is checked
 // as two intervals, which leaves room for jitter and a slow machine.
@@ -79,8 +78,6 @@ func (r *running) eventually(t *testing.T, within time.Duration, what string, ok
 }
 
 func TestRunDeliversAChangeWithinOnePoll(t *testing.T) {
-	t.Skip("remove when Run is written")
-
 	s := storetest.Open(t)
 	srv := httptest.NewServer(api.Handler(s))
 	defer srv.Close()
@@ -105,8 +102,6 @@ func TestRunDeliversAChangeWithinOnePoll(t *testing.T) {
 }
 
 func TestRunSyncsAtOnceAndStopsWhenCancelled(t *testing.T) {
-	t.Skip("remove when Run is written")
-
 	s := storetest.Open(t)
 	srv := httptest.NewServer(api.Handler(s))
 	defer srv.Close()
@@ -132,8 +127,6 @@ func TestRunSyncsAtOnceAndStopsWhenCancelled(t *testing.T) {
 }
 
 func TestRunSurvivesServerOutageAndRecovers(t *testing.T) {
-	t.Skip("remove when Run is written")
-
 	s := storetest.Open(t)
 	// A real listener, not httptest, so the server can come back on the same address.
 	listen := func(addr string) *http.Server {

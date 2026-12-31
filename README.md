@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent can fetch the feed and write it to SQLite, but its poll loop is not written yet, so it does not run; clients and rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file; clients and rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -27,3 +27,16 @@ curl '127.0.0.1:8080/v1/changes?tenants=checkout&after=0'
 ```
 
 The feed answers with the versions after `after` and a `cursor` to pass as `after` next time.
+
+In a second terminal, run the agent for that tenant. It copies the config into `flagpole.db` and picks up later changes within about 10 seconds:
+
+```bash
+go run ./cmd/agent -tenants checkout
+```
+
+Then, from a third terminal in the same folder:
+
+```bash
+curl -i 127.0.0.1:8081/readyz    # 200 once the first sync has succeeded
+sqlite3 flagpole.db 'SELECT tenant, key, value FROM configs'
+```

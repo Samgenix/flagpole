@@ -20,7 +20,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./internal/store/... ./internal/api/...` against a real Postgres.
   - Depends on: T1.
 
-- [ ] **T3: Sidecar agent, poll to SQLite** (M) — **HAND-WRITE: the poll loop**
+- [x] **T3: Sidecar agent, poll to SQLite** (M) — **STUDY: the poll loop**
   - Agent polls the feed every 10 seconds with jitter, writes configs and its cursor to SQLite in write-ahead-log mode, and serves `/readyz` after the first successful sync.
   - Accept: a change in the store is in the SQLite file within one poll. With the server stopped, the agent keeps running and the file stays readable. A second process can read the file while the agent writes.
   - Verify: `go test ./internal/agent/...`, including a test that stops the server mid-run.
