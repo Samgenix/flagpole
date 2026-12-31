@@ -55,7 +55,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
   - Verify: `go test ./cmd/flagpole/...` with good and bad fixture directories.
   - Depends on: T2.
 
-- [ ] **T8: `flagpole apply`, ownership and audit log** (M)
+- [x] **T8: `flagpole apply`, ownership and audit log** (M)
   - The CLI submits a validated directory to the server with the caller's API token. The server rejects changes from anyone not in the tenant's owners file, and records every accepted or rejected change.
   - Accept: an owner's change is applied and logged. A non-owner's change is rejected and logged. Applying the same directory twice creates no new versions.
   - Verify: `go test ./internal/control/...`.

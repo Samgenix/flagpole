@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test for the kind cluster started by `make kind-up`:
 #   1. a demo pod's container does not start while its agent is not ready;
-#   2. a config change reaches every demo pod, with no container restarting;
+#   2. a config change applied by an owner reaches every demo pod, with no
+#      container restarting, and the same change by a non-owner is refused;
 #   3. the status page lists every pod at the new version.
 # Exits non-zero at the first check that fails.
 set -euo pipefail
@@ -24,7 +25,7 @@ echo "1. The demo container waits for its agent"
 # The demo Deployment again, as one pod whose agent is pointed at a server
 # that does not exist. Its agent can never sync, so it never becomes ready.
 $K delete deployment demo-blocked --ignore-not-found >/dev/null
-trap '$K delete deployment demo-blocked --ignore-not-found --wait=false >/dev/null' EXIT
+trap '$K delete deployment demo-blocked --ignore-not-found --wait=false >/dev/null; rm -rf "${dir:-}"' EXIT
 sed -e 's/name: demo$/name: demo-blocked/' \
   -e 's/app: demo }/app: demo-blocked }/' \
   -e 's/replicas: 5/replicas: 1/' \
@@ -53,10 +54,26 @@ count=$(wc -w <<<"$pods" | tr -d ' ')
 before=$(restarts)
 
 greeting="hello-$(date +%s)" # a value no earlier run has written
-reply=$(curl -fsS -X PUT "$SERVER/v1/configs/demo/greeting" \
-  -d "{\"schema\":{\"type\":\"string\"},\"value\":\"$greeting\",\"author\":\"kind-smoke\"}")
-seq=$(sed -E 's/.*"seq":([0-9]+).*/\1/' <<<"$reply")
-echo "   wrote demo/greeting = $greeting as version $seq"
+# A token for a person named kind-smoke, made by the server binary inside its
+# own pod. It is kept in a variable and never printed.
+token=$($K exec deploy/server -- /app -new-token kind-smoke 2>/dev/null)
+[ -n "$token" ] || fail "could not create an API token in the server pod"
+dir=$(mktemp -d)
+mkdir "$dir/demo"
+printf 'owners:\n  - kind-smoke\n' >"$dir/demo/owners.yaml"
+printf 'schema:\n  type: string\nvalue: %s\n' "$greeting" >"$dir/demo/greeting.yaml"
+
+stranger=$($K exec deploy/server -- /app -new-token kind-smoke-stranger 2>/dev/null)
+if FLAGPOLE_TOKEN=$stranger go run ./cmd/flagpole apply -server "$SERVER" "$dir" >/dev/null 2>&1; then
+  fail "a person who is not an owner of demo was allowed to change it"
+fi
+echo "   a change by a non-owner was refused"
+
+reply=$(FLAGPOLE_TOKEN=$token go run ./cmd/flagpole apply -server "$SERVER" "$dir") ||
+  fail "flagpole apply was refused (is demo owned by someone other than kind-smoke?)"
+seq=$(sed -nE 's/.*greeting is now version ([0-9]+).*/\1/p' <<<"$reply")
+[ -n "$seq" ] || fail "apply did not report a new version: $reply"
+echo "   applied demo/greeting = $greeting as version $seq"
 
 # Ask each pod directly, through the Kubernetes API server's proxy to that pod.
 start=$(date +%s)

@@ -2,7 +2,7 @@
 
 A dynamic config, feature flag and experiment assignment platform: change how a running service behaves through a Git change, delivered to every Kubernetes pod by a sidecar agent.
 
-**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
+**Status: in progress.** The server stores config versions in Postgres and serves the change feed. The sidecar agent polls the feed and writes it to a SQLite file. A Go client library reads that file, and a demo service uses it. A command-line tool validates config files in CI and applies them to the server, which checks the caller's token against the tenant's owners and keeps an audit log. A read-only status page lists every pod and the version it holds. All of it runs on a local Kubernetes cluster with the agent as a sidecar in each demo pod. Flags, experiments and staged rollout are not built yet. The README will carry measured results once they exist.
 
 - What is being built and what "done" means: [version.md](version.md)
 - Every design choice, with its tradeoff: [DECISIONS.md](DECISIONS.md)
@@ -19,20 +19,26 @@ make run    # the server on 127.0.0.1:8080
 make down
 ```
 
-Configs are written as YAML files, one directory per tenant, with an `owners.yaml` beside them. [`configs/`](configs/) is a small example. The `flagpole` command checks every file against its schema and names the file and field of each problem. [GitHub Actions](.github/workflows/ci.yml) runs it, and the tests, on every pull request:
+Configs are YAML files, one directory per tenant, with an `owners.yaml` beside them. [`configs/`](configs/) is a small example with two tenants, `checkout` and `demo`. The `flagpole` command checks every file against its schema and names the file and field of each problem. [GitHub Actions](.github/workflows/ci.yml) runs it, and the tests, on every pull request:
 
 ```bash
 make validate    # go run ./cmd/flagpole validate configs
 ```
 
-With the server running, write a config version and read the change feed:
+A change reaches the server through `flagpole apply`, which sends the directory with the caller's API token. Each person has one token. The server keeps only its hash, takes the author of a change from the token, and refuses a change to a tenant by anyone who is not one of its owners. With the server running, create a token for `alice`, who owns both example tenants, and apply the directory:
 
 ```bash
-curl -X PUT 127.0.0.1:8080/v1/configs/checkout/timeout_ms -d '{"schema":{"type":"number"},"value":250,"author":"me"}'
+export FLAGPOLE_TOKEN=$(go run ./cmd/server -new-token alice)    # printed once; the server stores a hash
+go run ./cmd/flagpole apply configs
+go run ./cmd/flagpole apply configs    # the same content again: 0 applied
 curl '127.0.0.1:8080/v1/changes?tenants=checkout&after=0'
 ```
 
-The feed answers with the versions after `after` and a `cursor` to pass as `after` next time.
+The feed answers with the versions after `after` and a `cursor` to pass as `after` next time. Every accepted and rejected change is in the audit log:
+
+```bash
+curl -H "Authorization: Bearer $FLAGPOLE_TOKEN" '127.0.0.1:8080/v1/audit?tenant=checkout'
+```
 
 In a second terminal, run the agent for that tenant. It copies the config into `flagpole.db` and picks up later changes within about 10 seconds:
 
@@ -58,11 +64,11 @@ go run ./cmd/agent -tenants demo
 go run ./cmd/demo
 ```
 
-Change the config and ask the demo again. The new greeting arrives after the agent's next poll, with no restart:
+Change `value` in [`configs/demo/greeting.yaml`](configs/demo/greeting.yaml), apply, and ask the demo again. The new greeting arrives after the agent's next poll, with no restart:
 
 ```bash
 curl 127.0.0.1:8000
-curl -X PUT 127.0.0.1:8080/v1/configs/demo/greeting -d '{"schema":{"type":"string"},"value":"good morning","author":"me"}'
+go run ./cmd/flagpole apply configs
 curl 127.0.0.1:8000    # repeat for about 10 seconds
 ```
 
@@ -90,14 +96,10 @@ This needs Docker, [kind](https://kind.sigs.k8s.io) and kubectl. It creates a on
 
 ```bash
 make kind-up      # create the cluster, build the images, deploy; a few minutes the first time
-make kind-smoke   # change a config and check that every demo pod serves the new value
+make kind-smoke   # apply a config change and check that every demo pod serves the new value
 make kind-down    # delete the cluster
 ```
 
-While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Change the greeting and watch the five rows move to the new version:
-
-```bash
-curl -X PUT 127.0.0.1:18080/v1/configs/demo/greeting -d '{"schema":{"type":"string"},"value":"good evening","author":"me"}'
-```
+While the cluster is up, the server is on `127.0.0.1:18080` and the status page on `http://127.0.0.1:13000`. Run `make kind-smoke` again and watch the five rows move to the new version. The smoke test creates its own token inside the cluster and owns the `demo` tenant there.
 
 The manifests are in [`k8s/`](k8s/demo.yaml); `demo.yaml` is the one with the sidecar.

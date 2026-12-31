@@ -113,3 +113,22 @@ func CheckName(s string) error {
 	}
 	return nil
 }
+
+// CheckOwners reports why a tenant's owners list is not acceptable: it needs
+// at least one valid name, and no name twice.
+func CheckOwners(owners []string) error {
+	if len(owners) == 0 {
+		return fmt.Errorf("owners: want at least one name")
+	}
+	seen := map[string]bool{}
+	for _, o := range owners {
+		if err := CheckName(o); err != nil {
+			return fmt.Errorf("owners: %v", err)
+		}
+		if seen[o] {
+			return fmt.Errorf("owners: %q is listed twice", o)
+		}
+		seen[o] = true
+	}
+	return nil
+}

@@ -26,7 +26,8 @@ func getFleet(t *testing.T, base string) []PodReport {
 }
 
 func TestFleetListsTheLastReportOfEachPod(t *testing.T) {
-	srv := httptest.NewServer(Handler(storetest.Open(t)))
+	s := storetest.Open(t)
+	srv := httptest.NewServer(Handler(s))
 	defer srv.Close()
 
 	if got := getFleet(t, srv.URL); got == nil || len(got) != 0 {
@@ -38,10 +39,7 @@ func TestFleetListsTheLastReportOfEachPod(t *testing.T) {
 	changes(t, srv.URL, "tenants=checkout,search&after=0&pod=pod-a")
 	changes(t, srv.URL, "tenants=checkout&after=0")
 
-	body := `{"schema":{"type":"number"},"value":100,"author":"test"}`
-	if code, msg := put(t, srv.URL, "/v1/configs/checkout/timeout_ms", body); code != http.StatusCreated {
-		t.Fatalf("PUT: status %d: %s", code, msg)
-	}
+	put(t, s, "checkout", "timeout_ms", "100")
 	// pod-a fetches the change, then polls again holding the new cursor.
 	seq := changes(t, srv.URL, "tenants=checkout,search&after=0&pod=pod-a").Cursor
 	changes(t, srv.URL, fmt.Sprintf("tenants=checkout,search&after=%d&pod=pod-a", seq))

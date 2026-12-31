@@ -109,20 +109,7 @@ func readOwners(path string) ([]string, error) {
 	if err := readYAML(path, &file); err != nil {
 		return nil, err
 	}
-	if len(file.Owners) == 0 {
-		return nil, fmt.Errorf("owners: want at least one name")
-	}
-	seen := map[string]bool{}
-	for _, o := range file.Owners {
-		if err := schema.CheckName(o); err != nil {
-			return nil, fmt.Errorf("owners: %v", err)
-		}
-		if seen[o] {
-			return nil, fmt.Errorf("owners: %q is listed twice", o)
-		}
-		seen[o] = true
-	}
-	return file.Owners, nil
+	return file.Owners, schema.CheckOwners(file.Owners)
 }
 
 func readConfig(path string) (config, error) {

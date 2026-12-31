@@ -1,5 +1,5 @@
-// Package api is the server's HTTP interface: writing a config version,
-// reading the change feed, and listing the pods that poll it.
+// Package api is the data plane's HTTP interface: reading the change feed and
+// listing the pods that poll it. Writes go through package control.
 package api
 
 import (
@@ -10,15 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Samgenix/flagpole/internal/schema"
 	"github.com/Samgenix/flagpole/internal/store"
 )
-
-type putRequest struct {
-	Schema json.RawMessage `json:"schema"`
-	Value  json.RawMessage `json:"value"`
-	Author string          `json:"author"`
-}
 
 type changesResponse struct {
 	Versions []store.Version `json:"versions"`
@@ -33,29 +26,6 @@ func Handler(s *store.Store) http.Handler {
 	mux := http.NewServeMux()
 	// Agents poll every 10 seconds, so 30 seconds of silence is three missed polls.
 	pods := &fleet{staleAfter: 30 * time.Second, forgetAfter: 10 * time.Minute, pods: map[string]PodReport{}}
-
-	mux.HandleFunc("PUT /v1/configs/{tenant}/{key}", func(w http.ResponseWriter, r *http.Request) {
-		var req putRequest
-		body := http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB is far more than a config needs
-		if err := json.NewDecoder(body).Decode(&req); err != nil {
-			http.Error(w, "body: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		if req.Author == "" {
-			http.Error(w, "author: missing", http.StatusBadRequest)
-			return
-		}
-		if err := schema.Validate(req.Schema, req.Value); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		v, err := s.Put(r.Context(), r.PathValue("tenant"), r.PathValue("key"), req.Schema, req.Value, req.Author)
-		if err != nil {
-			serverError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, v)
-	})
 
 	mux.HandleFunc("GET /v1/changes", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

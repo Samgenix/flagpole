@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -77,21 +78,26 @@ func (s *Store) Put(ctx context.Context, tenant, key string, schema, value json.
 	if _, err := tx.Exec(ctx, `LOCK TABLE versions IN EXCLUSIVE MODE`); err != nil {
 		return v, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO tenants (name) VALUES ($1) ON CONFLICT DO NOTHING`, tenant); err != nil {
-		return v, err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO configs (tenant, key) VALUES ($1, $2) ON CONFLICT DO NOTHING`, tenant, key); err != nil {
-		return v, err
-	}
-	err = tx.QueryRow(ctx,
-		`INSERT INTO versions (tenant, key, schema, value, author) VALUES ($1, $2, $3, $4, $5)
-		 RETURNING seq, created_at`,
-		tenant, key, []byte(schema), []byte(value), author,
-	).Scan(&v.Seq, &v.CreatedAt)
-	if err != nil {
+	if err := insertVersion(ctx, tx, &v); err != nil {
 		return v, err
 	}
 	return v, tx.Commit(ctx)
+}
+
+// insertVersion writes v as the next version of its config, creating the
+// tenant and config on first use, and fills in v.Seq and v.CreatedAt.
+func insertVersion(ctx context.Context, tx pgx.Tx, v *Version) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO tenants (name) VALUES ($1) ON CONFLICT DO NOTHING`, v.Tenant); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO configs (tenant, key) VALUES ($1, $2) ON CONFLICT DO NOTHING`, v.Tenant, v.Key); err != nil {
+		return err
+	}
+	return tx.QueryRow(ctx,
+		`INSERT INTO versions (tenant, key, schema, value, author) VALUES ($1, $2, $3, $4, $5)
+		 RETURNING seq, created_at`,
+		v.Tenant, v.Key, []byte(v.Schema), []byte(v.Value), v.Author,
+	).Scan(&v.Seq, &v.CreatedAt)
 }
 
 // Changes returns every version of the given tenants' configs with a sequence
