@@ -1,0 +1,25 @@
+# Runs on every pull request, and on main after a merge.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The job only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Fast, and needs no database: a bad config file fails the build here.
+      - name: Validate the config files
+        run: go run ./cmd/flagpole validate configs
+      # Starts the containers in docker-compose.yml, then runs every test against them.
+      - name: Run the tests
+        run: make test

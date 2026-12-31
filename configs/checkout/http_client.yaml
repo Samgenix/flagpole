@@ -1,0 +1,9 @@
+# A json config may list its fields; the value must have exactly these.
+schema:
+  type: json
+  fields:
+    retries: number
+    region: string
+value:
+  retries: 3
+  region: eu

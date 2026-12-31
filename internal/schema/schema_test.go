@@ -1,0 +1,58 @@
+package schema
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func TestValidate(t *testing.T) {
+	object := `{"type":"json","fields":{"retries":"number","region":"string"}}`
+	tests := []struct {
+		schema, value string
+		wantErr       string // empty means valid; otherwise the error must contain it
+	}{
+		{`{"type":"boolean"}`, `true`, ""},
+		{`{"type":"number"}`, `1.5`, ""},
+		{`{"type":"string"}`, `"hi"`, ""},
+		{`{"type":"json"}`, `[1, {"a": null}]`, ""},
+		{object, `{"retries":3,"region":"eu"}`, ""},
+
+		{`{"type":"number"}`, `"1"`, "value"},
+		{`{"type":"boolean"}`, `0`, "value"},
+		{`{"type":"string"}`, ``, "value"},
+		{object, `{"retries":3}`, "region"},
+		{object, `{"retries":3,"region":"eu","extra":1}`, "extra"},
+		{object, `{"retries":3,"region":5}`, "region"},
+		{object, `[1]`, "value"},
+		{`{"type":"float"}`, `1`, "type"},
+		{`{"type":"number","fields":{"a":"number"}}`, `1`, "fields"},
+		{`{"type":"json","fields":{"a":"float"}}`, `{"a":1}`, "a"},
+		{`{"kind":"number"}`, `1`, "kind"},
+		{``, `1`, "schema"},
+	}
+	for _, tt := range tests {
+		err := Validate(json.RawMessage(tt.schema), json.RawMessage(tt.value))
+		switch {
+		case tt.wantErr == "" && err != nil:
+			t.Errorf("Validate(%s, %s) = %v, want valid", tt.schema, tt.value, err)
+		case tt.wantErr != "" && err == nil:
+			t.Errorf("Validate(%s, %s) passed, want an error naming %q", tt.schema, tt.value, tt.wantErr)
+		case tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr):
+			t.Errorf("Validate(%s, %s) = %q, want it to name %q", tt.schema, tt.value, err, tt.wantErr)
+		}
+	}
+}
+
+func TestCheckName(t *testing.T) {
+	for _, good := range []string{"checkout", "timeout_ms", "a", "v2-flags", "9lives"} {
+		if err := CheckName(good); err != nil {
+			t.Errorf("CheckName(%q) = %v, want valid", good, err)
+		}
+	}
+	for _, bad := range []string{"", "Checkout", "a,b", "a/b", "a b", "-a", "_a", "a.b", strings.Repeat("a", 64)} {
+		if CheckName(bad) == nil {
+			t.Errorf("CheckName(%q) passed, want an error", bad)
+		}
+	}
+}

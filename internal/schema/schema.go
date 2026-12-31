@@ -1,4 +1,6 @@
-package api
+// Package schema checks a config value against its schema. The server and the
+// flagpole command both use it, so a file that passes in CI passes at the server.
+package schema
 
 import (
 	"bytes"
@@ -15,8 +17,8 @@ type schema struct {
 	Fields map[string]string `json:"fields"`
 }
 
-// validate reports the first way value breaks schemaJSON, naming the field.
-func validate(schemaJSON, value json.RawMessage) error {
+// Validate reports the first way value breaks schemaJSON, naming the field.
+func Validate(schemaJSON, value json.RawMessage) error {
 	var s schema
 	dec := json.NewDecoder(bytes.NewReader(schemaJSON))
 	dec.DisallowUnknownFields()
@@ -94,4 +96,20 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// CheckName reports why s cannot be a tenant, config key or person name.
+// Names appear in URLs, file names and comma-separated lists, so they are
+// kept to lower-case letters, digits, "-" and "_".
+func CheckName(s string) error {
+	if s == "" || len(s) > 63 {
+		return fmt.Errorf("name %q: want 1 to 63 characters", s)
+	}
+	for i, c := range s {
+		letterOrDigit := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if !letterOrDigit && (i == 0 || (c != '-' && c != '_')) {
+			return fmt.Errorf("name %q: want lower-case letters, digits, - and _, starting with a letter or digit", s)
+		}
+	}
+	return nil
 }

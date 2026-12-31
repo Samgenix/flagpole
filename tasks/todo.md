@@ -49,7 +49,7 @@ A task is done when its acceptance criteria hold, `make test` passes, and any ch
 - [ ] Samuel explains the poll loop and the cursor without notes.
 - [ ] Review with Samuel before continuing.
 
-- [ ] **T7: Config files and `flagpole validate`** (S)
+- [x] **T7: Config files and `flagpole validate`** (S)
   - YAML layout: one directory per tenant, an `owners` file, one file per config with its schema. The CLI validates a directory. A GitHub Actions workflow runs it on pull requests.
   - Accept: a valid directory exits 0. A wrong type, an unknown field or a missing owners file exits non-zero and names the file and field.
   - Verify: `go test ./cmd/flagpole/...` with good and bad fixture directories.

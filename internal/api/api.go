@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Samgenix/flagpole/internal/schema"
 	"github.com/Samgenix/flagpole/internal/store"
 )
 
@@ -44,7 +45,7 @@ func Handler(s *store.Store) http.Handler {
 			http.Error(w, "author: missing", http.StatusBadRequest)
 			return
 		}
-		if err := validate(req.Schema, req.Value); err != nil {
+		if err := schema.Validate(req.Schema, req.Value); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}

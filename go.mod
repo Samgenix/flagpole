@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/jackc/pgx/v5 v5.14.1
+	go.yaml.in/yaml/v3 v3.0.6
 	modernc.org/sqlite v1.64.0
 )
 

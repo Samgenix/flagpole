@@ -1,0 +1,7 @@
+schema:
+  type: json
+  fields:
+    retries: number
+value:
+  retries: 3
+  colour: blue

@@ -1,0 +1,4 @@
+# Read by the demo service (cmd/demo) as its reply.
+schema:
+  type: string
+value: good morning

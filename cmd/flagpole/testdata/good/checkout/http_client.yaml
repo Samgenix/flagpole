@@ -1,0 +1,8 @@
+schema:
+  type: json
+  fields:
+    retries: number
+    region: string
+value:
+  retries: 3
+  region: eu
